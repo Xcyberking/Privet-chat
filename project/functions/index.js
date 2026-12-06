@@ -105,3 +105,12 @@ exports.expireChatTimers = onSchedule({ schedule: 'every 60 minutes', timeZone: 
     }, { merge: true });
   }
 });
+
+exports.deleteMyChatAccount = onCall({ region: 'us-central1' }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Login required.');
+  const uid = request.auth.uid;
+  await removeUserChatData(uid);
+  await db.collection('users').doc(uid).delete();
+  await admin.auth().deleteUser(uid);
+  return { success: true };
+});
