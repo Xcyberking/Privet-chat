@@ -76,7 +76,7 @@ exports.setChatAutoDeleteTimer = onCall({ region: 'us-central1' }, async (reques
   }
   const ref = db.collection('users').doc(request.auth.uid);
   if (hours === 0) {
-    await ref.set({ chatAutoDeleteHours: 0, chatAutoDeleteAt: null }, { merge: true });
+    await ref.set({ chatAutoDeleteHours: 0, chatAutoDeleteAt: admin.firestore.FieldValue.delete() }, { merge: true });
     return { success: true, hours: 0 };
   }
   const expiresAt = admin.firestore.Timestamp.fromMillis(Date.now() + hours * 60 * 60 * 1000);
@@ -99,7 +99,7 @@ exports.expireChatTimers = onSchedule({ schedule: 'every 60 minutes', timeZone: 
     const uid = userDoc.id;
     await removeUserChatData(uid);
     await userDoc.ref.set({
-      chatAutoDeleteAt: null,
+      chatAutoDeleteAt: admin.firestore.FieldValue.delete(),
       chatAutoDeleteHours: 0,
       lastChatAutoDeletedAt: admin.firestore.FieldValue.serverTimestamp()
     }, { merge: true });
