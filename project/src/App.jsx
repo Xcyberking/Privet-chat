@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { 
   createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, 
-  signOut, onAuthStateChanged, deleteUser, GoogleAuthProvider, signInWithPopup,
+  signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup,
   signInWithRedirect, getRedirectResult
 } from 'firebase/auth';
 import { 
@@ -1200,11 +1200,13 @@ const SettingsScreen = ({ auth, db, currentUser, setCurrentView, showToast, show
   const handleDeleteAccount = () => {
     showConfirm("Account Delete", "Kya aap sach me apna account hamesha ke liye delete karna chahte hain? Data recover nahi hoga.", async () => {
       try {
-        await deleteDoc(doc(db, 'users', currentUser.uid));
-        await deleteUser(currentUser);
-        showToast('Account delete ho gaya.', 'success');
+        const { getFunctions, httpsCallable } = await import('firebase/functions');
+        const removeAccount = httpsCallable(getFunctions(undefined, 'us-central1'), 'deleteMyChatAccount');
+        await removeAccount();
+        await signOut(auth);
+        showToast('Account, chats aur Firebase data delete ho gaya.', 'success');
       } catch (error) {
-        showToast('Error: Please dubara login karein delete karne se pehle.', 'error');
+        showToast(error?.message || 'Account delete nahi ho saka.', 'error');
       }
     });
   };
