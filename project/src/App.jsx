@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { initializeApp } from 'firebase/app';
 import { 
   getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, 
-  signOut, onAuthStateChanged, deleteUser, GoogleAuthProvider, signInWithPopup 
+  signOut, onAuthStateChanged, deleteUser, GoogleAuthProvider, signInWithPopup,
+  signInWithRedirect, getRedirectResult
 } from 'firebase/auth';
 import { 
   getFirestore, collection, doc, setDoc, onSnapshot, getDocs, getDoc, 
@@ -14,21 +14,7 @@ import {
   MoreVertical, X, Trash, Edit3, Ban, Smile, Paperclip
 } from 'lucide-react';
 
-// --- FIREBASE INITIALIZATION ---
- const firebaseConfig = {
-  apiKey: "AIzaSyAGkL7KHdJTpJYZRpV5QzLs2mmnb2Fk2Sk",
-  authDomain: "store-database-7.firebaseapp.com",
-  databaseURL: "https://store-database-7-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "store-database-7",
-  storageBucket: "store-database-7.firebasestorage.app",
-  messagingSenderId: "589656994548",
-  appId: "1:589656994548:web:dec75d223a6cb57f0c64a1",
-  measurementId: "G-0F9MRM61LS"
-};
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
+import { auth, db, firebaseReady } from './firebase';
 
 // --- UTILITY FUNCTIONS ---
 const processImage = (file) => {
@@ -140,15 +126,6 @@ const AuthScreen = ({ auth, db, showToast }) => {
   });
   const [profilePic, setProfilePic] = useState(null);
 
-  if (showForgotPassword) {
-    return (
-      <ForgotPassword
-        auth={auth}
-        showToast={showToast}
-        onBack={() => setShowForgotPassword(false)}
-      />
-    );
-  }
   const saveGoogleUser = async (user) => {
     const userRef = doc(db, 'users', user.uid);
     const userSnap = await getDoc(userRef);
@@ -188,6 +165,21 @@ const AuthScreen = ({ auth, db, showToast }) => {
     }
   };
 
+  useEffect(() => {
+    let active = true;
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (active && result?.user) {
+          await saveGoogleUser(result.user);
+          showToast('Google se login successful!', 'success');
+        }
+      })
+      .catch((error) => {
+        if (active) showToast(error.message || 'Google login complete nahi ho saka.', 'error');
+      });
+    return () => { active = false; };
+  }, [auth]);
+
   const handleGoogleLogin = async () => {
     if (loading) return;
     setLoading(true);
@@ -196,10 +188,20 @@ const AuthScreen = ({ auth, db, showToast }) => {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
 
-      const result = await signInWithPopup(auth, provider);
-      await saveGoogleUser(result.user);
-
-      showToast('Google se login successful!', 'success');
+      try {
+        const result = await signInWithPopup(auth, provider);
+        await saveGoogleUser(result.user);
+        showToast('Google se login successful!', 'success');
+      } catch (popupError) {
+        if (
+          popupError.code === 'auth/popup-blocked' ||
+          popupError.code === 'auth/operation-not-supported-in-this-environment'
+        ) {
+          await signInWithRedirect(auth, provider);
+          return;
+        }
+        throw popupError;
+      }
     } catch (error) {
       const messages = {
         'auth/popup-closed-by-user': 'Google login window close kar di gayi.',
@@ -228,50 +230,101 @@ const AuthScreen = ({ auth, db, showToast }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
+
     setLoading(true);
-    
+    const cleanEmail = formData.email.trim().toLowerCase();
+    const cleanUsername = formData.username.trim().toLowerCase();
+
     try {
       if (isLogin) {
-        let loginEmail = formData.email;
+        let loginEmail = cleanEmail;
+
         if (!loginEmail.includes('@')) {
           const usersSnap = await getDocs(collection(db, 'users'));
-          const userDoc = usersSnap.docs.map(d => d.data()).find(u => u.username === formData.email || u.id === formData.email);
-          if (userDoc) loginEmail = userDoc.email;
-          else throw new Error("Username ya User ID nahi mila");
-        }
-        await signInWithEmailAndPassword(auth, loginEmail, formData.password);
-        showToast("Login successful!", "success");
-      } else {
-        if (formData.password !== formData.confirmPassword) throw new Error("Password match nahi hua");
-        
-        const usersSnap = await getDocs(collection(db, 'users'));
-        const usersList = usersSnap.docs.map(d => d.data());
-        if (usersList.some(u => u.username.toLowerCase() === formData.username.toLowerCase())) {
-          throw new Error("Yeh Username pehle se kisi aur ne le liya hai, dusra try karein.");
+          const userDoc = usersSnap.docs
+            .map((userDoc) => userDoc.data())
+            .find((user) =>
+              String(user.username || '').toLowerCase() === loginEmail ||
+              user.id === loginEmail
+            );
+
+          if (!userDoc?.email) {
+            throw new Error('Username ya User ID nahi mila. Email se login karke dekhein.');
+          }
+          loginEmail = String(userDoc.email).trim().toLowerCase();
         }
 
-        const userCred = await createUserWithEmailAndPassword(auth, formData.email, formData.password);
-        
+        await signInWithEmailAndPassword(auth, loginEmail, formData.password);
+        showToast('Login successful!', 'success');
+      } else {
+        if (!formData.name.trim()) throw new Error('Apna naam enter karein.');
+        if (!/^[a-z0-9_]{3,20}$/.test(cleanUsername)) {
+          throw new Error('Username 3-20 characters ka ho aur sirf a-z, 0-9, underscore use karein.');
+        }
+        if (!cleanEmail || !cleanEmail.includes('@')) {
+          throw new Error('Valid email address enter karein.');
+        }
+        if (formData.password.length < 6) {
+          throw new Error('Password kam se kam 6 characters ka hona chahiye.');
+        }
+        if (formData.password !== formData.confirmPassword) {
+          throw new Error('Password aur confirm password match nahi hue.');
+        }
+
+        const usersSnap = await getDocs(collection(db, 'users'));
+        const usernameTaken = usersSnap.docs.some((userDoc) =>
+          String(userDoc.data().username || '').toLowerCase() === cleanUsername
+        );
+        if (usernameTaken) {
+          throw new Error('Yeh username pehle se use ho raha hai. Dusra username try karein.');
+        }
+
+        const userCred = await createUserWithEmailAndPassword(auth, cleanEmail, formData.password);
         await setDoc(doc(db, 'users', userCred.user.uid), {
           id: userCred.user.uid,
-          name: formData.name,
-          username: formData.username,
-          email: formData.email,
-          dob: formData.dob, 
-          gender: formData.gender, 
+          name: formData.name.trim(),
+          username: cleanUsername,
+          email: cleanEmail,
+          dob: formData.dob,
+          gender: formData.gender,
           profilePic: profilePic || 'https://www.gravatar.com/avatar/00000000000000000000000000000000?d=mp&f=y',
-          bio: "Hey there! I am using As Like.",
+          bio: 'Hey there! I am using As Like.',
           isOnline: true,
           lastSeen: serverTimestamp(),
-          typingTo: null
+          typingTo: null,
+          authProvider: 'password'
         });
-        showToast("Account ban gaya!", "success");
+        showToast('Account ban gaya!', 'success');
       }
     } catch (error) {
-      showToast(error.message, "error");
+      const messages = {
+        'auth/email-already-in-use': 'Is email se account pehle se bana hua hai. Login karein.',
+        'auth/invalid-email': 'Email address sahi nahi hai.',
+        'auth/weak-password': 'Password kam se kam 6 characters ka hona chahiye.',
+        'auth/user-not-found': 'Is email se account nahi mila.',
+        'auth/wrong-password': 'Password galat hai.',
+        'auth/invalid-credential': 'Email ya password galat hai.',
+        'auth/too-many-requests': 'Bahut zyada attempts hue. Thodi der baad try karein.',
+        'auth/network-request-failed': 'Internet connection check karke dobara try karein.',
+        'auth/operation-not-allowed': 'Firebase Authentication me Email/Password provider enable karein.',
+        'permission-denied': 'Firestore permissions check karein. Users collection read/write allow honi chahiye.'
+      };
+      showToast(messages[error.code] || error.message || 'Login/Register nahi ho saka.', 'error');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
+
+  if (showForgotPassword) {
+    return (
+      <ForgotPassword
+        auth={auth}
+        showToast={showToast}
+        onBack={() => setShowForgotPassword(false)}
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col items-center justify-center min-h-screen bg-gray-100 p-4">
@@ -1269,6 +1322,7 @@ export default function App() {
 
 
   useEffect(() => {
+    if (!firebaseReady) return;
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
       if (user) {
@@ -1321,6 +1375,18 @@ export default function App() {
 
   const liveActiveChatUser = activeChatUser ? (allUsers.find(u => u.id === activeChatUser.id) || activeChatUser) : null;
   const liveViewProfileUser = viewProfileUser ? (allUsers.find(u => u.id === viewProfileUser.id) || viewProfileUser) : null;
+
+  if (!firebaseReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 p-5">
+        <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
+          <h1 className="text-2xl font-bold text-slate-900">Firebase setup required</h1>
+          <p className="mt-2 text-slate-600">Vercel Project Settings → Environment Variables me Firebase web config ke VITE_ variables add karein, phir redeploy karein.</p>
+          <p className="mt-4 text-sm text-slate-500">Required: VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID, VITE_FIREBASE_STORAGE_BUCKET, VITE_FIREBASE_MESSAGING_SENDER_ID, VITE_FIREBASE_APP_ID</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="app-shell font-sans antialiased text-gray-900 bg-gray-200 min-h-screen relative">
