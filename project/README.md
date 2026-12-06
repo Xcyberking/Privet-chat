@@ -15,6 +15,7 @@ VITE_FIREBASE_STORAGE_BUCKET=
 VITE_FIREBASE_MESSAGING_SENDER_ID=
 VITE_FIREBASE_APP_ID=
 VITE_FIREBASE_MEASUREMENT_ID=
+VITE_ADMIN_EMAIL=admin@example.com
 ```
 
 Only the first six values (API key, auth domain, project ID, storage bucket, sender ID and app ID) are required by this app. Database URL and measurement ID are optional.
@@ -45,3 +46,29 @@ Build with `npm run build`; check code with `npm run lint`.
 ## Security note
 
 Firebase web configuration is client-side configuration, not a server secret. The `VITE_` variables are exposed to the browser at build time. Never place Firebase Admin SDK credentials, service-account JSON, private keys, or other server secrets in these variables.
+
+
+## 5. Admin panel and chat auto-delete
+
+Set `VITE_ADMIN_EMAIL` in the Vercel environment variables to the exact admin sign-in email. This displays the ADMIN badge and the admin panel entry in the UI. The same email must be configured on the trusted Cloud Functions side; the frontend variable alone does not grant permissions.
+
+Deploy the secure backend from the `project/` directory:
+
+```bash
+cd project/functions
+npm install
+cp .env.example .env
+# Edit .env and set ADMIN_EMAIL to the same address as VITE_ADMIN_EMAIL
+cd ..
+firebase login
+firebase use --add
+firebase deploy --only functions
+```
+
+The Cloud Functions use Firebase Admin SDK to enable/disable Authentication accounts and permanently delete a user's Auth account, profile, chats, nested messages, and requests. Admin actions are verified server-side against `ADMIN_EMAIL`; the configured admin account cannot be disabled or deleted from the panel.
+
+Users can set a chat auto-delete timer in Settings (0 turns it off; 1–8760 hours sets it). Expiry is stored in Firestore and processed by an hourly scheduled Cloud Function, so it runs even when the user is offline. Scheduled Functions require a Firebase project on the Blaze billing plan and may incur Google Cloud charges. Check Firebase/Google Cloud pricing before deploying.
+
+## 6. Firestore security
+
+Use production Firestore rules that restrict profile, chat, request and message access to authenticated users and chat participants. Cloud Functions bypass client rules using the Admin SDK. Never expose service-account credentials in Vite variables or the browser.
