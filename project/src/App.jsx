@@ -1363,6 +1363,12 @@ export default function App() {
   }, [currentUser]);
 
   useEffect(() => {
+    if (userData?.isDisabled) {
+      signOut(auth).catch(() => {});
+    }
+  }, [userData]);
+
+  useEffect(() => {
     if (!currentUser) return;
 
     const unsubUser = onSnapshot(doc(db, 'users', currentUser.uid), (docSnap) => {
