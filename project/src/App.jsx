@@ -554,7 +554,7 @@ const HomeScreen = ({ currentUser, userData, db, setCurrentView, chats, allUsers
                   
                   <div className="flex-1 min-w-0">
                     <div className="flex justify-between items-end mb-1">
-                      <h3 className="font-bold text-gray-800 truncate">{otherUser.name}</h3>
+                      <h3 className="font-bold text-gray-800 truncate flex items-center gap-1">{otherUser.name}{String(otherUser.email||'').toLowerCase() === (import.meta.env.VITE_ADMIN_EMAIL||'').trim().toLowerCase() && <span className="text-[9px] bg-blue-100 text-blue-700 rounded px-1.5 py-0.5">ADMIN</span>}</h3>
                       <span className={`text-xs whitespace-nowrap ml-2 ${unreadCount > 0 ? 'text-green-500 font-bold' : 'text-gray-500'}`}>
                         {displayMsg ? formatTimeOnly(chat.lastMessageTime) : ''}
                       </span>
@@ -586,7 +586,7 @@ const HomeScreen = ({ currentUser, userData, db, setCurrentView, chats, allUsers
                   <img src={user.profilePic} onClick={() => handleProfileClick(user)} alt="" className="w-20 h-20 rounded-full object-cover mb-2 cursor-pointer border-2 border-green-500 p-1" />
                   {user.isOnline && <div className="absolute bottom-3 right-1 w-4 h-4 bg-green-500 border-2 border-white rounded-full"></div>}
                 </div>
-                <h3 className="font-bold text-gray-800 truncate w-full">{user.name}</h3>
+                <h3 className="font-bold text-gray-800 truncate w-full flex items-center justify-center gap-1">{user.name}{String(user.email||'').toLowerCase() === (import.meta.env.VITE_ADMIN_EMAIL||'').trim().toLowerCase() && <span className="text-[9px] bg-blue-100 text-blue-700 rounded px-1.5 py-0.5">ADMIN</span>}</h3>
                 <p className="text-xs text-gray-500 mb-3">@{user.username}</p>
                 <div className="flex gap-2 w-full">
                   <button onClick={() => startChat(user)} className="flex-1 bg-green-100 text-green-700 py-2 rounded-lg flex justify-center hover:bg-green-200">
@@ -1098,6 +1098,7 @@ const ProfileViewScreen = ({ db, currentUser, viewProfileUser, requests, setCurr
         
         <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
           {viewProfileUser.name}
+          {String(viewProfileUser.email||'').toLowerCase() === (import.meta.env.VITE_ADMIN_EMAIL||'').trim().toLowerCase() && <span className="text-xs bg-blue-100 text-blue-700 rounded-full px-2 py-1">ADMIN</span>}
         </h2>
         <p className="text-gray-500">@{viewProfileUser.username}</p>
         
