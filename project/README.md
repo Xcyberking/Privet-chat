@@ -1,16 +1,47 @@
-# React + Vite
+# Privet Chat
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React + Vite chat application using Firebase Authentication and Cloud Firestore.
 
-Currently, two official plugins are available:
+## 1. Configure Firebase
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Create a Firebase Web App and add the following variables to a local `.env` file in this `project/` directory. For Vercel, add them under **Project → Settings → Environment Variables**, then redeploy.
 
-## React Compiler
+```env
+VITE_FIREBASE_API_KEY=
+VITE_FIREBASE_AUTH_DOMAIN=
+VITE_FIREBASE_DATABASE_URL=
+VITE_FIREBASE_PROJECT_ID=
+VITE_FIREBASE_STORAGE_BUCKET=
+VITE_FIREBASE_MESSAGING_SENDER_ID=
+VITE_FIREBASE_APP_ID=
+VITE_FIREBASE_MEASUREMENT_ID=
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Only the first six values (API key, auth domain, project ID, storage bucket, sender ID and app ID) are required by this app. Database URL and measurement ID are optional.
 
-## Expanding the ESLint configuration
+## 2. Enable sign-in providers
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+In Firebase Console → Authentication → Sign-in method, enable:
+- Email/Password
+- Google
+
+For Google sign-in, add your deployed hostname (for example, `your-project.vercel.app`) to Authentication → Settings → Authorized domains. Also configure the OAuth consent screen / support email in the Google provider settings.
+
+## 3. Firestore
+
+Create a Cloud Firestore database and configure rules for the app's `users`, `chats`, `requests`, and message data. The client requires authenticated users to read/write only the records they are permitted to access. Do not use open production rules such as `allow read, write: if true`.
+
+## 4. Run locally
+
+```bash
+npm install
+cp .env.example .env
+# Fill in the Firebase values in .env
+npm run dev
+```
+
+Build with `npm run build`; check code with `npm run lint`.
+
+## Security note
+
+Firebase web configuration is client-side configuration, not a server secret. The `VITE_` variables are exposed to the browser at build time. Never place Firebase Admin SDK credentials, service-account JSON, private keys, or other server secrets in these variables.
