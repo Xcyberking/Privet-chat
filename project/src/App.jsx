@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { 
-  getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, 
+  createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, 
   signOut, onAuthStateChanged, deleteUser, GoogleAuthProvider, signInWithPopup,
   signInWithRedirect, getRedirectResult
 } from 'firebase/auth';
 import { 
-  getFirestore, collection, doc, setDoc, onSnapshot, getDocs, getDoc, 
+  collection, doc, setDoc, onSnapshot, getDocs, getDoc, 
   addDoc, updateDoc, deleteDoc, serverTimestamp, arrayUnion, writeBatch, increment
 } from 'firebase/firestore';
 import { 
@@ -116,6 +116,45 @@ const ConfirmModal = ({ isOpen, title, message, onConfirm, onCancel }) => {
 };
 
 
+const saveGoogleUserProfile = async (db, user) => {
+  const userRef = doc(db, 'users', user.uid);
+  const userSnap = await getDoc(userRef);
+  const fallbackAvatar = 'https://www.gravatar.com/avatar/00000000000000000000000000000000?d=mp&f=y';
+
+  if (!userSnap.exists()) {
+    const baseUsername = (user.email || user.displayName || 'googleuser')
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, '')
+      .slice(0, 20) || 'googleuser';
+
+    await setDoc(userRef, {
+      id: user.uid,
+      name: user.displayName || 'Google User',
+      username: `${baseUsername}_${user.uid.slice(0, 6)}`,
+      email: user.email || '',
+      dob: '',
+      gender: 'Other',
+      profilePic: user.photoURL || fallbackAvatar,
+      bio: 'Hey there! I am using As Like.',
+      isOnline: true,
+      lastSeen: serverTimestamp(),
+      typingTo: null,
+      authProvider: 'google'
+    });
+    return;
+  }
+
+  const old = userSnap.data();
+  await setDoc(userRef, {
+    name: user.displayName || old.name || 'Google User',
+    email: user.email || old.email || '',
+    profilePic: user.photoURL || old.profilePic || fallbackAvatar,
+    isOnline: true,
+    lastSeen: serverTimestamp(),
+    authProvider: 'google'
+  }, { merge: true });
+};
+
 // --- SCREENS ---
 const AuthScreen = ({ auth, db, showToast }) => {
   const [isLogin, setIsLogin] = useState(true);
@@ -125,60 +164,6 @@ const AuthScreen = ({ auth, db, showToast }) => {
     name: '', username: '', email: '', dob: '', gender: 'Male', password: '', confirmPassword: ''
   });
   const [profilePic, setProfilePic] = useState(null);
-
-  const saveGoogleUser = async (user) => {
-    const userRef = doc(db, 'users', user.uid);
-    const userSnap = await getDoc(userRef);
-
-    const fallbackAvatar = 'https://www.gravatar.com/avatar/00000000000000000000000000000000?d=mp&f=y';
-
-    if (!userSnap.exists()) {
-      const baseUsername = (user.email || user.displayName || 'googleuser')
-        .toLowerCase()
-        .replace(/[^a-z0-9_]/g, '')
-        .slice(0, 20) || 'googleuser';
-
-      await setDoc(userRef, {
-        id: user.uid,
-        name: user.displayName || 'Google User',
-        username: `${baseUsername}_${user.uid.slice(0, 6)}`,
-        email: user.email || '',
-        dob: '',
-        gender: 'Other',
-        profilePic: user.photoURL || fallbackAvatar,
-        bio: 'Hey there! I am using As Like.',
-        isOnline: true,
-        lastSeen: serverTimestamp(),
-        typingTo: null,
-        authProvider: 'google'
-      });
-    } else {
-      const old = userSnap.data();
-      await setDoc(userRef, {
-        name: user.displayName || old.name || 'Google User',
-        email: user.email || old.email || '',
-        profilePic: user.photoURL || old.profilePic || fallbackAvatar,
-        isOnline: true,
-        lastSeen: serverTimestamp(),
-        authProvider: 'google'
-      }, { merge: true });
-    }
-  };
-
-  useEffect(() => {
-    let active = true;
-    getRedirectResult(auth)
-      .then(async (result) => {
-        if (active && result?.user) {
-          await saveGoogleUser(result.user);
-          showToast('Google se login successful!', 'success');
-        }
-      })
-      .catch((error) => {
-        if (active) showToast(error.message || 'Google login complete nahi ho saka.', 'error');
-      });
-    return () => { active = false; };
-  }, [auth]);
 
   const handleGoogleLogin = async () => {
     if (loading) return;
@@ -190,7 +175,7 @@ const AuthScreen = ({ auth, db, showToast }) => {
 
       try {
         const result = await signInWithPopup(auth, provider);
-        await saveGoogleUser(result.user);
+        await saveGoogleUserProfile(db, result.user);
         showToast('Google se login successful!', 'success');
       } catch (popupError) {
         if (
@@ -1334,6 +1319,23 @@ export default function App() {
       }
     });
     return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseReady) return;
+    let active = true;
+
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (active && result?.user) {
+          await saveGoogleUserProfile(db, result.user);
+        }
+      })
+      .catch((error) => {
+        console.error('Google redirect sign-in failed:', error);
+      });
+
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
