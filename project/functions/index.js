@@ -54,6 +54,7 @@ exports.manageChatUser = onCall({ region: 'us-central1' }, async (request) => {
   if (action === 'disable' || action === 'enable') {
     const disabled = action === 'disable';
     await admin.auth().updateUser(uid, { disabled });
+    if (disabled) await admin.auth().revokeRefreshTokens(uid);
     await db.collection('users').doc(uid).set({
       isDisabled: disabled,
       disabledAt: disabled ? admin.firestore.FieldValue.serverTimestamp() : null
