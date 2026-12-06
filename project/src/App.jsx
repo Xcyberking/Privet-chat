@@ -840,10 +840,7 @@ const ChatScreen = ({ db, currentUser, activeChatUser, chats, setCurrentView, se
 
   const deleteForEveryone = (msgId) => {
     showConfirm("Delete Message", "Kya aap is message ko sabhi ke liye delete karna chahte hain?", async () => {
-      await updateDoc(doc(db, 'chats', chatId, 'messages', msgId), {
-        isDeleted: true,
-        text: ""
-      });
+      await deleteDoc(doc(db, 'chats', chatId, 'messages', msgId));
       
       await setDoc(doc(db, 'chats', chatId), {
         lastMessage: "isDeleted",
