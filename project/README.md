@@ -55,6 +55,7 @@ Set `VITE_ADMIN_EMAIL` in the Vercel environment variables to the exact admin si
 Deploy the secure backend from the `project/` directory:
 
 ```bash
+npm install -g firebase-tools
 cd project/functions
 npm install
 cp .env.example .env
