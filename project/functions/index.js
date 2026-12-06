@@ -49,7 +49,7 @@ exports.manageChatUser = onCall({ region: 'us-central1' }, async (request) => {
   // Protect only the account currently making the request. Do not block by email:
   // Firebase can contain a second/legacy account with the same admin email, and the
   // primary admin must be able to remove that extra UID while signed in to the primary.
-  const target = await admin.auth().getUser(uid);
+  await admin.auth().getUser(uid); // Validate that the target Firebase Auth account exists.
 
   if (action === 'disable' || action === 'enable') {
     const disabled = action === 'disable';
