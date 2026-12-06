@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Search, ShieldCheck, ShieldOff, Trash2, UserCheck, UserX, Users } from 'lucide-react';
+import { ArrowLeft, Search, ShieldCheck, Trash2, UserCheck, UserX, Users } from 'lucide-react';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 
 export default function AdminPanel({ currentUser, users = [], setCurrentView, showToast }) {
