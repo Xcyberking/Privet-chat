@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 
 import { auth, db, firebaseReady } from './firebase';
+import AdminPanel from './AdminPanel';
 
 // --- UTILITY FUNCTIONS ---
 const processImage = (file) => {
@@ -485,7 +486,7 @@ const ForgotPassword = ({ auth, showToast, onBack }) => {
   );
 };
 
-const HomeScreen = ({ currentUser, userData, db, setCurrentView, chats, allUsers, requests, setActiveChatUser, setViewProfileUser }) => {
+const HomeScreen = ({ currentUser, userData, db, setCurrentView, chats, allUsers, requests, setActiveChatUser, setViewProfileUser, isAdmin }) => {
   const [tab, setTab] = useState('chats');
 
   const startChat = (user) => {
@@ -503,6 +504,7 @@ const HomeScreen = ({ currentUser, userData, db, setCurrentView, chats, allUsers
       <div className="bg-green-600 text-white p-4 flex justify-between items-center shadow-sm">
         <h1 className="text-xl font-bold tracking-wide">As Like</h1>
         <div className="flex gap-4 items-center">
+          {isAdmin && <button onClick={() => setCurrentView('admin')} aria-label="Admin panel" title="Admin panel"><Users size={22} /></button>}
           <button onClick={() => setCurrentView('settings')} aria-label="Settings"><Settings size={22} /></button>
           <ThemeSwitcher />
           <button onClick={() => setCurrentView('editProfile')} className="w-9 h-9 rounded-full overflow-hidden border-2 border-white shadow-sm shrink-0">
@@ -1186,7 +1188,9 @@ const EditProfileScreen = ({ db, currentUser, userData, setCurrentView, showToas
   );
 };
 
-const SettingsScreen = ({ auth, db, currentUser, setCurrentView, showToast, showConfirm }) => {
+const SettingsScreen = ({ auth, db, currentUser, setCurrentView, showToast, showConfirm, chatAutoDeleteHours = 0, onSaveChatTimer, isAdmin }) => {
+  const [timerHours, setTimerHours] = useState(String(chatAutoDeleteHours || 0));
+  useEffect(() => setTimerHours(String(chatAutoDeleteHours || 0)), [chatAutoDeleteHours]);
   const handleLogout = async () => {
     await updateDoc(doc(db, 'users', currentUser.uid), { isOnline: false, lastSeen: serverTimestamp() }).catch(()=>{});
     await signOut(auth);
@@ -1211,7 +1215,16 @@ const SettingsScreen = ({ auth, db, currentUser, setCurrentView, showToast, show
         <h1 className="text-xl font-bold">Settings</h1>
       </div>
       
-      <div className="p-4 space-y-2">
+      <div className="p-4 space-y-3">
+        {isAdmin && <button onClick={() => setCurrentView('admin')} className="w-full flex items-center p-4 bg-blue-50 rounded-lg shadow-sm gap-4 text-blue-700 font-semibold"><Users size={20}/> Admin Panel</button>}
+        <div className="bg-white rounded-xl p-4 shadow-sm space-y-3">
+          <div className="flex items-center gap-2 font-semibold text-gray-800"><Clock size={20}/> Chat Auto-Delete Timer</div>
+          <p className="text-sm text-gray-500">Timer expire hone par aapke sabhi chats aur messages Firebase se delete honge. 0 = Off.</p>
+          <label className="block text-sm font-medium text-gray-700" htmlFor="chat-delete-hours">Hours</label>
+          <input id="chat-delete-hours" type="number" min="0" max="8760" step="1" value={timerHours} onChange={e=>setTimerHours(e.target.value)} className="w-full p-3 border rounded-lg" />
+          <button onClick={()=>onSaveChatTimer?.(Number(timerHours))} className="w-full bg-green-600 text-white p-3 rounded-lg font-semibold">Save Timer</button>
+          {chatAutoDeleteHours > 0 && <p className="text-xs text-blue-700">Current timer: {chatAutoDeleteHours} hours</p>}
+        </div>
         <button onClick={() => setCurrentView('editProfile')} className="w-full flex items-center p-4 bg-white rounded-lg shadow-sm gap-4 text-gray-700 hover:bg-gray-100 transition">
           <Edit2 size={20} /> <span className="font-medium">Profile Update Karein</span>
         </button>
@@ -1375,6 +1388,17 @@ export default function App() {
     return () => { unsubUser(); unsubUsers(); unsubChats(); unsubRequests(); };
   }, [currentUser]);
 
+  const isAdmin = Boolean(currentUser?.email && import.meta.env.VITE_ADMIN_EMAIL && currentUser.email.toLowerCase() === import.meta.env.VITE_ADMIN_EMAIL.trim().toLowerCase());
+  const saveChatTimer = async (hours) => {
+    try {
+      if (!Number.isInteger(hours) || hours < 0 || hours > 8760) throw new Error('0 se 8760 hours ke beech integer enter karein.');
+      const { getFunctions, httpsCallable } = await import('firebase/functions');
+      const call = httpsCallable(getFunctions(undefined, 'us-central1'), 'setChatAutoDeleteTimer');
+      await call({ hours });
+      showToast(hours === 0 ? 'Auto-delete timer off ho gaya.' : `Chat auto-delete ${hours} hours ke liye set ho gaya.`, 'success');
+    } catch (error) { showToast(error.message || 'Timer save nahi hua.', 'error'); }
+  };
+
   const liveActiveChatUser = activeChatUser ? (allUsers.find(u => u.id === activeChatUser.id) || activeChatUser) : null;
   const liveViewProfileUser = viewProfileUser ? (allUsers.find(u => u.id === viewProfileUser.id) || viewProfileUser) : null;
 
@@ -1413,7 +1437,7 @@ export default function App() {
           db={db} currentUser={currentUser} userData={userData} 
           allUsers={allUsers} chats={chats} requests={requests} 
           setCurrentView={setCurrentView} setActiveChatUser={setActiveChatUser} 
-          setViewProfileUser={setViewProfileUser} 
+          setViewProfileUser={setViewProfileUser} isAdmin={isAdmin}
         />
       )}
       
@@ -1440,10 +1464,12 @@ export default function App() {
         />
       )}
       
+      {currentView === 'admin' && isAdmin && <AdminPanel currentUser={currentUser} users={[...(userData ? [{id: currentUser.uid, ...userData}] : []), ...allUsers]} setCurrentView={setCurrentView} showToast={showToast} />}
       {currentView === 'settings' && (
         <SettingsScreen 
           auth={auth} db={db} currentUser={currentUser} 
           setCurrentView={setCurrentView} showToast={showToast} showConfirm={showConfirm}
+          chatAutoDeleteHours={userData?.chatAutoDeleteHours || 0} onSaveChatTimer={saveChatTimer} isAdmin={isAdmin}
         />
       )}
     </div>
