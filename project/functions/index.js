@@ -46,10 +46,10 @@ exports.manageChatUser = onCall({ region: 'us-central1' }, async (request) => {
     throw new HttpsError('invalid-argument', 'Unsupported user action.');
   }
 
+  // Protect only the account currently making the request. Do not block by email:
+  // Firebase can contain a second/legacy account with the same admin email, and the
+  // primary admin must be able to remove that extra UID while signed in to the primary.
   const target = await admin.auth().getUser(uid);
-  if (String(target.email || '').trim().toLowerCase() === String(ADMIN_EMAIL.value()).trim().toLowerCase()) {
-    throw new HttpsError('permission-denied', 'Configured admin account is protected.');
-  }
 
   if (action === 'disable' || action === 'enable') {
     const disabled = action === 'disable';
