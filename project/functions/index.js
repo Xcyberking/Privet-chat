@@ -39,33 +39,73 @@ async function removeUserChatData(uid) {
 exports.manageChatUser = onCall({ region: 'us-central1' }, async (request) => {
   requireAdmin(request);
   const { uid, action } = request.data || {};
-  if (typeof uid !== 'string' || !uid || uid === request.auth.uid) {
-    throw new HttpsError('invalid-argument', 'A valid target user is required.');
+  if (typeof uid !== 'string' || !uid.trim() || uid === request.auth.uid) {
+    throw new HttpsError('invalid-argument', 'A valid target UID is required. You cannot manage the account currently signed in.');
   }
   if (!['disable', 'enable', 'delete'].includes(action)) {
     throw new HttpsError('invalid-argument', 'Unsupported user action.');
   }
 
-  // Protect only the account currently making the request. Do not block by email:
-  // Firebase can contain a second/legacy account with the same admin email, and the
-  // primary admin must be able to remove that extra UID while signed in to the primary.
-  await admin.auth().getUser(uid); // Validate that the target Firebase Auth account exists.
-
-  if (action === 'disable' || action === 'enable') {
-    const disabled = action === 'disable';
-    await admin.auth().updateUser(uid, { disabled });
-    if (disabled) await admin.auth().revokeRefreshTokens(uid);
-    await db.collection('users').doc(uid).set({
-      isDisabled: disabled,
-      disabledAt: disabled ? admin.firestore.FieldValue.serverTimestamp() : null
-    }, { merge: true });
-    return { success: true, disabled };
+  // A secondary/duplicate account may use the same email as the configured
+  // admin. Only the currently signed-in UID is protected, not every UID sharing
+  // the admin email.
+  let authUserExists = true;
+  try {
+    await admin.auth().getUser(uid);
+  } catch (error) {
+    if (error?.code === 'auth/user-not-found') {
+      authUserExists = false;
+    } else {
+      console.error('manageChatUser getUser failed', { uid, action, code: error?.code, message: error?.message });
+      throw new HttpsError('internal', 'Firebase Auth account lookup failed. Check Cloud Functions logs.', { originalCode: error?.code || 'unknown' });
+    }
   }
 
-  await removeUserChatData(uid);
-  await db.collection('users').doc(uid).delete();
-  await admin.auth().deleteUser(uid);
-  return { success: true, deleted: true };
+  if (action === 'disable' || action === 'enable') {
+    if (!authUserExists) {
+      throw new HttpsError('not-found', 'Is UID ka Firebase Authentication account nahi mila. User list refresh karein.');
+    }
+    try {
+      const disabled = action === 'disable';
+      await admin.auth().updateUser(uid, { disabled });
+      if (disabled) await admin.auth().revokeRefreshTokens(uid);
+      await db.collection('users').doc(uid).set({
+        isDisabled: disabled,
+        disabledAt: disabled ? admin.firestore.FieldValue.serverTimestamp() : null
+      }, { merge: true });
+      return { success: true, disabled };
+    } catch (error) {
+      console.error('manageChatUser enable/disable failed', { uid, action, code: error?.code, message: error?.message });
+      throw new HttpsError('internal', 'Account status update failed. Check Firebase Auth and Firestore permissions.', { originalCode: error?.code || 'unknown' });
+    }
+  }
+
+  try {
+    // Remove Firestore data first; this also cleans up stale profile-only users
+    // whose Auth record was already removed manually.
+    await removeUserChatData(uid);
+    await db.collection('users').doc(uid).delete();
+
+    if (authUserExists) {
+      await admin.auth().deleteUser(uid);
+    }
+
+    return { success: true, deleted: true, authUserDeleted: authUserExists };
+  } catch (error) {
+    console.error('manageChatUser delete failed', {
+      uid,
+      action,
+      authUserExists,
+      code: error?.code,
+      message: error?.message,
+      stack: error?.stack
+    });
+    throw new HttpsError(
+      'internal',
+      'Delete failed inside Firebase. Open Firebase Console > Functions > Logs and check manageChatUser for the detailed cause.',
+      { originalCode: error?.code || 'unknown' }
+    );
+  }
 });
 
 exports.setChatAutoDeleteTimer = onCall({ region: 'us-central1' }, async (request) => {
