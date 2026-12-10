@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Bot, Copy, Plus, RefreshCw, Send, ShieldCheck, SquarePen, Trash2, Power, MessageSquare } from 'lucide-react';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 
@@ -30,7 +30,7 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
   const selectedBot = useMemo(() => bots.find(bot => bot.id === selectedId) || null, [bots, selectedId]);
   const canManageSelected = Boolean(selectedBot && (selectedBot.ownerUid === currentUser?.uid || isAdmin));
 
-  const refreshBots = useCallback(async (keepSelection = true) => {
+  const refreshBots = async (keepSelection = true) => {
     setLoading(true);
     try {
       const result = await call('listInternalBots')({});
@@ -43,9 +43,22 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
     } finally {
       setLoading(false);
     }
-  }, [selectedId, showToast]);
+  };
 
-  useEffect(() => { refreshBots(false); }, [refreshBots]);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    call('listInternalBots')({})
+      .then(result => {
+        if (!active) return;
+        const list = result.data?.bots || [];
+        setBots(list);
+        setSelectedId(list[0]?.id || '');
+      })
+      .catch(error => { if (active) showToast(error?.message || 'Bots load nahi ho sake. Cloud Functions deploy karein.', 'error'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (!selectedId || !selectedBot) {
