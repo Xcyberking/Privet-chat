@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Bot, Copy, Plus, RefreshCw, Send, ShieldCheck, SquarePen, Trash2, Power, MessageSquare, Users } from 'lucide-react';
+import { ArrowLeft, Bot, Copy, Plus, RefreshCw, Send, ShieldCheck, SquarePen, Trash2, Power, MessageSquare } from 'lucide-react';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 
 const functions = getFunctions(undefined, 'us-central1');
@@ -28,6 +28,7 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
   const [tokenNotice, setTokenNotice] = useState('');
 
   const selectedBot = useMemo(() => bots.find(bot => bot.id === selectedId) || null, [bots, selectedId]);
+  const canManageSelected = Boolean(selectedBot && (selectedBot.ownerUid === currentUser?.uid || isAdmin));
 
   const refreshBots = async (keepSelection = true) => {
     setLoading(true);
@@ -202,7 +203,7 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
           <section className="bg-white rounded-2xl p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-bold text-slate-900">{selectedBot ? (editing ? 'Edit bot' : selectedBot.name) : 'Create new bot'}</h2>
-              {selectedBot && !editing && <button onClick={() => setEditing(true)} className="p-2 rounded-lg bg-blue-50 text-blue-700"><SquarePen size={18}/></button>}
+              {selectedBot && !editing && canManageSelected && <button onClick={() => setEditing(true)} className="p-2 rounded-lg bg-blue-50 text-blue-700"><SquarePen size={18}/></button>}
             </div>
             <form onSubmit={selectedBot ? (e => { e.preventDefault(); saveBot(); }) : createBot} className="space-y-3">
               <label className="block text-sm font-semibold text-slate-700">Bot name<input required maxLength={32} value={form.name} onChange={e=>update('name',e.target.value)} disabled={selectedBot && !editing} placeholder="Example: Help Desk" className="mt-1 w-full p-3 rounded-xl border"/></label>
