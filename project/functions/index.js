@@ -264,41 +264,70 @@ function safeBot(botId, bot, canManage = false) {
 }
 
 exports.createInternalBot = onCall({ region: 'us-central1' }, async (request) => {
-  const uid = requireSignedIn(request);
-  const data = request.data || {};
-  const name = cleanBotText(data.name, 32, 'Bot name', true);
-  const username = cleanBotText(data.username, 24, 'Bot username', true).toLowerCase().replace(/^@/, '');
-  if (!/^[a-z][a-z0-9_]{2,23}$/.test(username)) {
-    throw new HttpsError('invalid-argument', 'Username 3-24 characters ka ho, letter se start ho aur a-z, 0-9, underscore use kare.');
-  }
-  const duplicate = await db.collection('internalBots').where('username', '==', username).limit(1).get();
-  if (!duplicate.empty) throw new HttpsError('already-exists', 'Yeh bot username pehle se use ho raha hai.');
-  const token = createBotToken();
-  const ref = db.collection('internalBots').doc();
-  const owner = await db.collection('users').doc(uid).get();
-  const commands = cleanBotRules(data.commands, 'command');
-  const autoReplies = cleanBotRules(data.autoReplies, 'keyword');
-  await ref.set({
-    name, username,
-    description: cleanBotText(data.description, 160, 'Description'),
-    welcomeMessage: cleanBotText(data.welcomeMessage, 1000, 'Welcome message'),
-    fallbackMessage: cleanBotText(data.fallbackMessage, 1000, 'Fallback message'),
-    commands, autoReplies,
-    ownerUid: uid,
-    ownerName: owner.data()?.name || request.auth.token.name || 'Privet-chat user',
-    ownerEmail: request.auth.token.email || '',
-    isActive: true,
-    isPublic: true,
-    tokenHash: token.tokenHash,
-    tokenPrefix: token.token.slice(0, 12),
-    messageCount: 0,
-    startCount: 0,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp()
-  });
-  return { bot: { id: ref.id, token: token.token } };
-});
+  try {
+    const uid = requireSignedIn(request);
+    const data = request.data || {};
+    const name = cleanBotText(data.name, 32, 'Bot name', true);
+    const username = cleanBotText(data.username, 24, 'Bot username', true).toLowerCase().replace(/^@/, '');
 
+    if (!/^[a-z][a-z0-9_]{2,23}$/.test(username)) {
+      throw new HttpsError('invalid-argument', 'Username 3-24 characters ka ho, letter se start ho aur a-z, 0-9, underscore use kare.');
+    }
+
+    const commands = cleanBotRules(data.commands, 'command');
+    const autoReplies = cleanBotRules(data.autoReplies, 'keyword');
+    const description = cleanBotText(data.description, 160, 'Description');
+    const welcomeMessage = cleanBotText(data.welcomeMessage, 1000, 'Welcome message');
+    const fallbackMessage = cleanBotText(data.fallbackMessage, 1000, 'Fallback message');
+
+    // Read the existing profile without requiring a profile document to exist.
+    const owner = await db.collection('users').doc(uid).get();
+    const token = createBotToken();
+    const ref = db.collection('internalBots').doc();
+    const usernameQuery = db.collection('internalBots').where('username', '==', username).limit(1);
+
+    // Keep the username check and write atomic so two users cannot claim it together.
+    await db.runTransaction(async (transaction) => {
+      const duplicate = await transaction.get(usernameQuery);
+      if (!duplicate.empty) {
+        throw new HttpsError('already-exists', 'Yeh bot username pehle se use ho raha hai. Dusra username choose karein.');
+      }
+      transaction.set(ref, {
+        name, username, description, welcomeMessage, fallbackMessage,
+        commands, autoReplies,
+        ownerUid: uid,
+        ownerName: owner.data()?.name || request.auth.token.name || 'Privet-chat user',
+        ownerEmail: request.auth.token.email || '',
+        isActive: true,
+        isPublic: true,
+        tokenHash: token.tokenHash,
+        tokenPrefix: token.token.slice(0, 12),
+        messageCount: 0,
+        startCount: 0,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      });
+    });
+
+    return { bot: { id: ref.id, token: token.token } };
+  } catch (error) {
+    if (error instanceof HttpsError) throw error;
+    console.error('createInternalBot failed', {
+      code: error?.code || 'unknown',
+      message: error?.message || String(error),
+      uid: request.auth?.uid || null
+    });
+    if (error?.code === 7 || error?.code === 'permission-denied') {
+      throw new HttpsError('permission-denied', 'Firebase ne bot save karne ki permission deny ki. Cloud Functions service account aur Firestore access check karein.');
+    }
+    if (error?.code === 8 || error?.code === 'resource-exhausted') {
+      throw new HttpsError('resource-exhausted', 'Firebase quota ya usage limit poori ho gayi hai. Thodi der baad try karein.');
+    }
+    throw new HttpsError('internal', 'Bot create nahi ho saka. Firebase Functions logs mein createInternalBot ka error record hua hai.', {
+      originalCode: error?.code || 'unknown'
+    });
+  }
+});
 exports.listInternalBots = onCall({ region: 'us-central1' }, async (request) => {
   const uid = requireSignedIn(request);
   const email = String(request.auth.token.email || '').trim().toLowerCase();
