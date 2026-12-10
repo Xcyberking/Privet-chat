@@ -35,6 +35,7 @@ async function removeUserOwnedBots(uid) {
     const chats = await db.collection('internalBotChats').where('botId', '==', bot.id).get();
     for (const chat of chats.docs) await db.recursiveDelete(chat.ref);
     await db.recursiveDelete(bot.ref);
+    await db.collection('internalBotApiLimits').doc(bot.id).delete().catch(() => {});
   }
 }
 
@@ -351,6 +352,7 @@ exports.deleteInternalBot = onCall({ region: 'us-central1' }, async (request) =>
   const chats = await db.collection('internalBotChats').where('botId', '==', ref.id).get();
   for (const chat of chats.docs) await db.recursiveDelete(chat.ref);
   await db.recursiveDelete(ref);
+  await db.collection('internalBotApiLimits').doc(ref.id).delete().catch(() => {});
   return { success: true };
 });
 
@@ -483,6 +485,7 @@ function isPrivateIp(address) {
   }
   if (net.isIPv6(address)) {
     const value = address.toLowerCase();
+    if (value.startsWith('::ffff:') && net.isIPv4(value.slice(7))) return isPrivateIp(value.slice(7));
     return value === '::1' || value === '::' || value.startsWith('fc') ||
       value.startsWith('fd') || value.startsWith('fe8') || value.startsWith('fe9') ||
       value.startsWith('fea') || value.startsWith('feb') || value.startsWith('::ffff:127.') ||
