@@ -406,12 +406,29 @@ exports.sendInternalBotMessage = onCall({ region: 'us-central1' }, async (reques
   await chatRef.set({ botId: ref.id, userId: uid, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
   const messagesRef = chatRef.collection('messages');
   const baseTime = Date.now();
-  await messagesRef.add({ sender: 'user', text, createdAt: admin.firestore.Timestamp.fromMillis(baseTime) });
+  const userMessageRef = await messagesRef.add({ sender: 'user', text, type: 'text', createdAt: admin.firestore.Timestamp.fromMillis(baseTime) });
+  const updateId = Date.now() * 1000 + Math.floor(Math.random() * 1000);
+  const update = {
+    update_id: updateId,
+    message: {
+      message_id: userMessageRef.id,
+      date: Math.floor(baseTime / 1000),
+      chat: { id: chatId, type: 'private' },
+      from: { id: chatId, is_bot: false },
+      text
+    }
+  };
+  await db.collection('internalBots').doc(ref.id).collection('updates').doc(String(updateId)).set({
+    updateId, payload: update, createdAt: admin.firestore.FieldValue.serverTimestamp()
+  });
 
   const trimmed = text.trim();
   const lower = trimmed.toLowerCase();
   let reply = bot.fallbackMessage || 'Message mil gaya.';
-  if (lower === '/start') {
+  if (bot.externalApiEnabled || bot.webhookUrl) {
+    if (bot.webhookUrl) await sendWebhookUpdate(bot, ref.id, bot.tokenHash, update);
+    reply = '';
+  } else if (lower === '/start') {
     reply = bot.welcomeMessage || 'Namaste! Main aapka Privet-chat bot hoon.';
   } else if (lower === '/help') {
     const list = (bot.commands || []).map(item => '/' + item.command + ' — ' + item.response).join('\n');
@@ -424,7 +441,7 @@ exports.sendInternalBotMessage = onCall({ region: 'us-central1' }, async (reques
     const match = (bot.autoReplies || []).find(item => lower.includes(item.keyword));
     if (match) reply = match.response;
   }
-  await messagesRef.add({ sender: 'bot', text: reply, createdAt: admin.firestore.Timestamp.fromMillis(baseTime + 1) });
+  if (reply) await messagesRef.add({ sender: 'bot', text: reply, type: 'text', createdAt: admin.firestore.Timestamp.fromMillis(baseTime + 1) });
   await ref.update({
     messageCount: admin.firestore.FieldValue.increment(1),
     startCount: lower === '/start' ? admin.firestore.FieldValue.increment(1) : admin.firestore.FieldValue.increment(0),
@@ -547,10 +564,20 @@ exports.internalBotApi = onRequest({
 
     if (method === 'getUpdates') {
       if (bot.webhookUrl) return apiError(res, 409, 'Delete the webhook before using polling.');
+      await db.collection('internalBots').doc(botId).update({ externalApiEnabled: true });
       const offset = Number(body.offset || 0);
       const limit = Math.min(100, Math.max(1, Number(body.limit || 50)));
-      const snapshot = await db.collection('internalBotUpdates')
-        .where('botId', '==', botId).where('updateId', '>=', Number.isFinite(offset) ? offset : 0)
+      if (Number.isFinite(offset) && offset > 0) {
+        const old = await db.collection('internalBots').doc(botId).collection('updates')
+          .where('updateId', '<', offset).limit(400).get();
+        if (!old.empty) {
+          const batch = db.batch();
+          old.docs.forEach(doc => batch.delete(doc.ref));
+          await batch.commit();
+        }
+      }
+      const snapshot = await db.collection('internalBots').doc(botId).collection('updates')
+        .where('updateId', '>=', Number.isFinite(offset) ? offset : 0)
         .orderBy('updateId', 'asc').limit(limit).get();
       return apiReply(res, 200, { ok: true, result: snapshot.docs.map(doc => doc.data().payload) });
     }
@@ -559,6 +586,7 @@ exports.internalBotApi = onRequest({
       const webhookUrl = await validateWebhookUrl(body.url);
       const secret = cleanBotText(body.secret_token, 256, 'Webhook secret');
       await db.collection('internalBots').doc(botId).update({
+        externalApiEnabled: true,
         webhookUrl, webhookSecret: secret,
         webhookSetAt: admin.firestore.FieldValue.serverTimestamp(),
         webhookLastError: ''
@@ -568,7 +596,8 @@ exports.internalBotApi = onRequest({
 
     if (method === 'deleteWebhook') {
       await db.collection('internalBots').doc(botId).update({
-        webhookUrl: '', webhookSecret: '', webhookSetAt: admin.firestore.FieldValue.delete()
+        webhookUrl: '', webhookSecret: '', webhookSetAt: admin.firestore.FieldValue.delete(),
+        externalApiEnabled: true
       });
       return apiReply(res, 200, { ok: true, result: true });
     }
@@ -593,7 +622,7 @@ exports.internalBotApi = onRequest({
       return apiReply(res, 200, { ok: true, result: bot.apiCommands || [] });
     }
 
-    if (method === 'sendMessage' || method === 'sendPhoto') {
+    if (method === 'sendMessage' || method === 'sendPhoto' || method === 'sendDocument') {
       const chatId = cleanBotText(String(body.chat_id || ''), 128, 'chat_id', true);
       const chatRef = db.collection('internalBotChats').doc(chatId);
       const chatSnap = await chatRef.get();
@@ -603,13 +632,11 @@ exports.internalBotApi = onRequest({
       const textValue = cleanBotText(body.text || body.caption || '', 4000, 'Message text');
       let type = 'text';
       let mediaUrl = '';
-      if (method === 'sendPhoto') {
-        const photoUrl = cleanBotText(body.photo, 2048, 'photo URL', true);
-        let parsed;
-        try { parsed = new URL(photoUrl); } catch { return apiError(res, 400, 'photo must be a valid HTTPS URL.'); }
-        if (parsed.protocol !== 'https:') return apiError(res, 400, 'photo must use HTTPS.');
-        type = 'image';
-        mediaUrl = photoUrl;
+      if (method === 'sendPhoto' || method === 'sendDocument') {
+        const mediaValue = method === 'sendPhoto' ? body.photo : body.document;
+        const mediaUrlValue = await validateWebhookUrl(cleanBotText(mediaValue, 2048, 'media URL', true));
+        type = method === 'sendPhoto' ? 'image' : 'document';
+        mediaUrl = mediaUrlValue;
       } else if (!textValue) {
         return apiError(res, 400, 'text is required.');
       }
@@ -624,7 +651,8 @@ exports.internalBotApi = onRequest({
       });
       return apiReply(res, 200, { ok: true, result: {
         message_id: messageRef.id, chat: { id: chatId }, text: textValue,
-        photo: mediaUrl || undefined
+        photo: type === 'image' ? mediaUrl : undefined,
+        document: type === 'document' ? mediaUrl : undefined
       }});
     }
 
@@ -638,7 +666,7 @@ exports.internalBotApi = onRequest({
       }});
     }
 
-    return apiError(res, 404, 'Unknown method. Supported: getMe, getUpdates, setWebhook, deleteWebhook, getWebhookInfo, sendMessage, sendPhoto, setMyCommands, getMyCommands, getBotStats.');
+    return apiError(res, 404, 'Unknown method. Supported: getMe, getUpdates, setWebhook, deleteWebhook, getWebhookInfo, sendMessage, sendPhoto, sendDocument, setMyCommands, getMyCommands, getBotStats.');
   } catch (error) {
     const status = error instanceof HttpsError
       ? ({ unauthenticated: 401, 'permission-denied': 403, 'not-found': 404, 'invalid-argument': 400, 'failed-precondition': 409 }[error.code] || 500)
