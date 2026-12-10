@@ -79,7 +79,7 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
     call('getInternalBotHistory')({ botId: selectedBot.id })
       .then(result => setMessages(result.data?.messages || []))
       .catch(() => setMessages([]));
-  }, [selectedId]);
+  }, [selectedId, selectedBot]);
 
   const createBot = async (event) => {
     event.preventDefault();
