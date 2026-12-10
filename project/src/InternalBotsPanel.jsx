@@ -75,7 +75,6 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
       autoRepliesText: (selectedBot.autoReplies || []).map(item => `${item.keyword}|${item.response}`).join('\n')
     });
     setEditing(false);
-    setTokenNotice('');
     call('getInternalBotHistory')({ botId: selectedBot.id })
       .then(result => setMessages(result.data?.messages || []))
       .catch(() => setMessages([]));
@@ -136,6 +135,7 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
     try {
       await call('deleteInternalBot')({ botId: selectedBot.id });
       setMessages([]);
+      setTokenNotice('');
       setSelectedId('');
       await refreshBots(false);
       showToast('Bot delete ho gaya.', 'success');
@@ -195,12 +195,12 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
         <section className="bg-white rounded-2xl p-4 shadow-sm space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-bold text-slate-900 flex items-center gap-2"><Bot size={18}/>Available bots</h2>
-            <button onClick={() => { setSelectedId(''); setForm(emptyForm); setEditing(true); setMessages([]); }} className="min-h-10 px-3 rounded-xl bg-blue-600 text-white text-sm font-bold flex items-center gap-1"><Plus size={16}/> Create bot</button>
+            <button onClick={() => { setSelectedId(''); setForm(emptyForm); setEditing(true); setMessages([]); setTokenNotice(''); }} className="min-h-10 px-3 rounded-xl bg-blue-600 text-white text-sm font-bold flex items-center gap-1"><Plus size={16}/> Create bot</button>
           </div>
           {loading && bots.length === 0 ? <p className="text-sm text-slate-500">Loading bots…</p> : null}
           <div className="flex gap-2 overflow-x-auto pb-1">
             {bots.map(bot => (
-              <button key={bot.id} onClick={() => { setSelectedId(bot.id); setEditing(false); }} className={`shrink-0 rounded-xl border px-3 py-2 text-left min-w-32 ${selectedId === bot.id ? 'border-blue-500 bg-blue-50' : 'border-slate-200 bg-white'}`}>
+              <button key={bot.id} onClick={() => { setSelectedId(bot.id); setEditing(false); setTokenNotice(''); }} className={`shrink-0 rounded-xl border px-3 py-2 text-left min-w-32 ${selectedId === bot.id ? 'border-blue-500 bg-blue-50' : 'border-slate-200 bg-white'}`}>
                 <span className="block font-bold text-sm truncate">{bot.name}</span>
                 <span className="block text-xs text-slate-500 truncate">@{bot.username}</span>
                 <span className={`text-[10px] font-bold ${bot.isActive ? 'text-emerald-600' : 'text-slate-400'}`}>{bot.isActive ? '● Running' : '○ Stopped'}</span>
@@ -216,6 +216,7 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
               <h2 className="font-bold text-slate-900">{selectedBot ? (editing ? 'Edit bot' : selectedBot.name) : 'Create new bot'}</h2>
               {selectedBot && !editing && canManageSelected && <button onClick={() => setEditing(true)} className="p-2 rounded-lg bg-blue-50 text-blue-700"><SquarePen size={18}/></button>}
             </div>
+            {selectedBot && !editing && <div className="grid grid-cols-2 gap-2"><div className="rounded-xl bg-blue-50 p-3"><p className="text-xs text-slate-500">Messages</p><p className="text-lg font-black text-blue-700">{selectedBot.messageCount || 0}</p></div><div className="rounded-xl bg-emerald-50 p-3"><p className="text-xs text-slate-500">Starts</p><p className="text-lg font-black text-emerald-700">{selectedBot.startCount || 0}</p></div></div>}
             <form onSubmit={selectedBot ? (e => { e.preventDefault(); saveBot(); }) : createBot} className="space-y-3">
               <label className="block text-sm font-semibold text-slate-700">Bot name<input required maxLength={32} value={form.name} onChange={e=>update('name',e.target.value)} disabled={selectedBot && !editing} placeholder="Example: Help Desk" className="mt-1 w-full p-3 rounded-xl border"/></label>
               <label className="block text-sm font-semibold text-slate-700">Unique username<input required maxLength={24} value={form.username} onChange={e=>update('username',e.target.value)} disabled={selectedBot && !editing} placeholder="helpdesk_bot" className="mt-1 w-full p-3 rounded-xl border"/></label>
