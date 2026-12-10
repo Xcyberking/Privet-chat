@@ -73,3 +73,29 @@ Users can set a chat auto-delete timer in Settings (0 turns it off; 1–8760 hou
 ## 6. Firestore security
 
 Use production Firestore rules that restrict profile, chat, request and message access to authenticated users and chat participants. Cloud Functions bypass client rules using the Admin SDK. Never expose service-account credentials in Vite variables or the browser.
+
+## 7. Internal bot platform
+
+Privet-chat includes an in-app bot manager. These bots run **only inside Privet-chat**; this feature does not connect to Telegram or send messages to external services.
+
+- Every signed-in user can create and manage their own bots.
+- The configured admin sees the **BotFather** owner panel and can view/manage all bots.
+- Bot usernames are unique. Bot tokens are generated on creation and regeneration; only a SHA-256 hash is stored server-side, and the raw token is shown once.
+- Bots support `/start`, `/help`, custom text commands, keyword auto-replies, welcome messages, and a fallback response.
+- Users can discover active public bots and test/chat with them inside the Bots screen.
+- Server-side Cloud Functions enforce bot ownership and admin permissions. Do not add client-side Firestore write access to the `internalBots` collection.
+
+Set the same admin email in both places:
+- Vercel: `VITE_ADMIN_EMAIL`
+- `project/functions/.env`: `ADMIN_EMAIL`
+
+Then deploy the updated functions from `project/`:
+
+```bash
+cd project/functions
+npm install
+cd ..
+firebase deploy --only functions
+```
+
+The frontend deploy is handled by the existing Vercel project. Bot operations will show a Functions deployment error until the updated Cloud Functions are deployed.
