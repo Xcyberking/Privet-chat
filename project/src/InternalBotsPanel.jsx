@@ -16,7 +16,7 @@ const parseLines = (value) => value.split('\n').map(line => line.trim()).filter(
   return { key: key.trim().replace(/^\//, '').toLowerCase(), response: rest.join('|').trim() };
 }).filter(item => item.key && item.response);
 
-export default function InternalBotsPanel({ currentUser, setCurrentView, showToast, isAdmin }) {
+export default function InternalBotsPanel({ setCurrentView, showToast, isAdmin }) {
   const [bots, setBots] = useState([]);
   const [selectedId, setSelectedId] = useState('');
   const [form, setForm] = useState(emptyForm);
