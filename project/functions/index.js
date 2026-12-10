@@ -1,5 +1,5 @@
 const admin = require('firebase-admin');
-const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { defineString } = require('firebase-functions/params');
 
@@ -178,6 +178,8 @@ exports.deleteMyChatAccount = onCall({ region: 'us-central1' }, async (request) 
 // no Telegram API, webhook, or external bot network is used.
 // -----------------------------------------------------------------------------
 const crypto = require('crypto');
+const dns = require('dns').promises;
+const net = require('net');
 
 function requireSignedIn(request) {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Login required.');
@@ -369,13 +371,21 @@ async function canUseInternalBot(request, bot) {
   return { uid, isOwner, isAdminUser };
 }
 
+function getInternalBotChatId(uid, botId) {
+  return crypto.createHash('sha256').update(uid + ':' + botId).digest('hex');
+}
+
 async function readInternalBotMessages(uid, botId) {
-  const chatId = uid + '_' + botId;
+  const chatId = getInternalBotChatId(uid, botId);
   const snapshot = await db.collection('internalBotChats').doc(chatId)
     .collection('messages').orderBy('createdAt', 'asc').limitToLast(100).get();
   return snapshot.docs.map(doc => {
     const data = doc.data();
-    return { id: doc.id, sender: data.sender, text: data.text, createdAt: data.createdAt?.toMillis?.() || Date.now() };
+    return {
+      id: doc.id, sender: data.sender, text: data.text || '',
+      type: data.type || 'text', mediaUrl: data.mediaUrl || '',
+      caption: data.caption || '', createdAt: data.createdAt?.toMillis?.() || Date.now()
+    };
   });
 }
 
@@ -391,7 +401,7 @@ exports.sendInternalBotMessage = onCall({ region: 'us-central1' }, async (reques
   const text = cleanBotText(request.data?.text, 2000, 'Message', true);
   const { ref, data: bot } = await getInternalBotOrThrow(request.data?.botId);
   const { uid } = await canUseInternalBot(request, bot);
-  const chatId = uid + '_' + ref.id;
+  const chatId = getInternalBotChatId(uid, ref.id);
   const chatRef = db.collection('internalBotChats').doc(chatId);
   await chatRef.set({ botId: ref.id, userId: uid, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
   const messagesRef = chatRef.collection('messages');
@@ -421,4 +431,219 @@ exports.sendInternalBotMessage = onCall({ region: 'us-central1' }, async (reques
     lastActiveAt: admin.firestore.FieldValue.serverTimestamp()
   });
   return { messages: await readInternalBotMessages(uid, ref.id), reply };
+});
+
+
+// -----------------------------------------------------------------------------
+// External Bot API: any language can use HTTPS + JSON (Python, JS, PHP, etc.).
+// This is Privet-chat's own API, not a Telegram API compatibility endpoint.
+// -----------------------------------------------------------------------------
+function apiReply(res, status, payload) {
+  res.status(status).json(payload);
+}
+
+function apiError(res, status, description) {
+  return apiReply(res, status, { ok: false, error_code: status, description });
+}
+
+function isPrivateIp(address) {
+  if (net.isIPv4(address)) {
+    const p = address.split('.').map(Number);
+    return p[0] === 10 || p[0] === 127 || p[0] === 0 ||
+      (p[0] === 169 && p[1] === 254) || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) ||
+      (p[0] === 192 && p[1] === 168) || (p[0] === 100 && p[1] >= 64 && p[1] <= 127) ||
+      p[0] >= 224;
+  }
+  if (net.isIPv6(address)) {
+    const value = address.toLowerCase();
+    return value === '::1' || value === '::' || value.startsWith('fc') ||
+      value.startsWith('fd') || value.startsWith('fe8') || value.startsWith('fe9') ||
+      value.startsWith('fea') || value.startsWith('feb') || value.startsWith('::ffff:127.') ||
+      value.startsWith('::ffff:10.') || value.startsWith('::ffff:192.168.');
+  }
+  return true;
+}
+
+async function validateWebhookUrl(value) {
+  let url;
+  try { url = new URL(value); } catch { throw new HttpsError('invalid-argument', 'Webhook URL is invalid.'); }
+  if (url.protocol !== 'https:' || url.username || url.password || !url.hostname ||
+      url.hostname === 'localhost' || url.hostname.endsWith('.local') || net.isIP(url.hostname)) {
+    throw new HttpsError('invalid-argument', 'Webhook must be a public HTTPS URL.');
+  }
+  let addresses;
+  try { addresses = await dns.lookup(url.hostname, { all: true, verbatim: true }); }
+  catch { throw new HttpsError('invalid-argument', 'Webhook hostname could not be resolved.'); }
+  if (!addresses.length || addresses.some(item => isPrivateIp(item.address))) {
+    throw new HttpsError('invalid-argument', 'Webhook hostname must resolve only to public IP addresses.');
+  }
+  return url.toString();
+}
+
+async function authenticateBotApi(req) {
+  const auth = String(req.get('authorization') || '');
+  const match = auth.match(/^Bearer\s+(pcbot_[a-f0-9]{60})$/i);
+  if (!match) throw new HttpsError('unauthenticated', 'Send the bot token as Authorization: Bearer <TOKEN>.');
+  const tokenHash = crypto.createHash('sha256').update(match[1]).digest('hex');
+  const snapshot = await db.collection('internalBots').where('tokenHash', '==', tokenHash).limit(1).get();
+  if (snapshot.empty) throw new HttpsError('unauthenticated', 'Invalid bot token.');
+  const doc = snapshot.docs[0];
+  const bot = doc.data();
+  if (!bot.isActive) throw new HttpsError('failed-precondition', 'This bot is stopped.');
+  return { botId: doc.id, bot, tokenHash };
+}
+
+async function sendWebhookUpdate(bot, botId, tokenHash, update) {
+  if (!bot.webhookUrl) return;
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    const body = JSON.stringify(update);
+    const signature = crypto.createHmac('sha256', tokenHash).update(body).digest('hex');
+    const response = await fetch(bot.webhookUrl, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'X-Privet-Bot-Id': botId,
+        'X-Privet-Signature': 'sha256=' + signature,
+        ...(bot.webhookSecret ? { 'X-Privet-Secret-Token': bot.webhookSecret } : {})
+      },
+      body,
+      signal: controller.signal
+    });
+    clearTimeout(timeout);
+    await db.collection('internalBots').doc(botId).update({
+      webhookLastStatus: response.status,
+      webhookLastAt: admin.firestore.FieldValue.serverTimestamp(),
+      webhookLastError: response.ok ? '' : 'Webhook returned HTTP ' + response.status
+    });
+  } catch (error) {
+    await db.collection('internalBots').doc(botId).update({
+      webhookLastAt: admin.firestore.FieldValue.serverTimestamp(),
+      webhookLastError: String(error?.message || 'Webhook delivery failed').slice(0, 300)
+    }).catch(() => {});
+  }
+}
+
+exports.internalBotApi = onRequest({
+  region: 'us-central1',
+  cors: true,
+  maxInstances: 20,
+  timeoutSeconds: 30
+}, async (req, res) => {
+  if (req.method === 'OPTIONS') return res.status(204).send('');
+  if (req.method !== 'POST') return apiError(res, 405, 'Use POST with a JSON body.');
+  try {
+    const method = String(req.path || '').split('/').filter(Boolean).pop() || '';
+    const { botId, bot, tokenHash } = await authenticateBotApi(req);
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+
+    if (method === 'getMe') {
+      return apiReply(res, 200, { ok: true, result: {
+        id: botId, is_bot: true, username: bot.username, first_name: bot.name,
+        description: bot.description || '', is_active: Boolean(bot.isActive)
+      }});
+    }
+
+    if (method === 'getUpdates') {
+      if (bot.webhookUrl) return apiError(res, 409, 'Delete the webhook before using polling.');
+      const offset = Number(body.offset || 0);
+      const limit = Math.min(100, Math.max(1, Number(body.limit || 50)));
+      const snapshot = await db.collection('internalBotUpdates')
+        .where('botId', '==', botId).where('updateId', '>=', Number.isFinite(offset) ? offset : 0)
+        .orderBy('updateId', 'asc').limit(limit).get();
+      return apiReply(res, 200, { ok: true, result: snapshot.docs.map(doc => doc.data().payload) });
+    }
+
+    if (method === 'setWebhook') {
+      const webhookUrl = await validateWebhookUrl(body.url);
+      const secret = cleanBotText(body.secret_token, 256, 'Webhook secret');
+      await db.collection('internalBots').doc(botId).update({
+        webhookUrl, webhookSecret: secret,
+        webhookSetAt: admin.firestore.FieldValue.serverTimestamp(),
+        webhookLastError: ''
+      });
+      return apiReply(res, 200, { ok: true, result: true });
+    }
+
+    if (method === 'deleteWebhook') {
+      await db.collection('internalBots').doc(botId).update({
+        webhookUrl: '', webhookSecret: '', webhookSetAt: admin.firestore.FieldValue.delete()
+      });
+      return apiReply(res, 200, { ok: true, result: true });
+    }
+
+    if (method === 'getWebhookInfo') {
+      return apiReply(res, 200, { ok: true, result: {
+        url: bot.webhookUrl || '', last_error_message: bot.webhookLastError || '',
+        last_status: bot.webhookLastStatus || null,
+        last_delivery_at: bot.webhookLastAt?.toMillis?.() || null
+      }});
+    }
+
+    if (method === 'setMyCommands') {
+      const commands = cleanBotRules((body.commands || []).map(item => ({
+        command: item.command, response: item.description || item.response || 'Command'
+      })), 'command').map(item => ({ command: item.command, description: item.response.slice(0, 256) }));
+      await db.collection('internalBots').doc(botId).update({ apiCommands: commands });
+      return apiReply(res, 200, { ok: true, result: true });
+    }
+
+    if (method === 'getMyCommands') {
+      return apiReply(res, 200, { ok: true, result: bot.apiCommands || [] });
+    }
+
+    if (method === 'sendMessage' || method === 'sendPhoto') {
+      const chatId = cleanBotText(String(body.chat_id || ''), 128, 'chat_id', true);
+      const chatRef = db.collection('internalBotChats').doc(chatId);
+      const chatSnap = await chatRef.get();
+      if (!chatSnap.exists || chatSnap.data().botId !== botId) {
+        return apiError(res, 404, 'Chat not found for this bot.');
+      }
+      const textValue = cleanBotText(body.text || body.caption || '', 4000, 'Message text');
+      let type = 'text';
+      let mediaUrl = '';
+      if (method === 'sendPhoto') {
+        const photoUrl = cleanBotText(body.photo, 2048, 'photo URL', true);
+        let parsed;
+        try { parsed = new URL(photoUrl); } catch { return apiError(res, 400, 'photo must be a valid HTTPS URL.'); }
+        if (parsed.protocol !== 'https:') return apiError(res, 400, 'photo must use HTTPS.');
+        type = 'image';
+        mediaUrl = photoUrl;
+      } else if (!textValue) {
+        return apiError(res, 400, 'text is required.');
+      }
+      const message = {
+        sender: 'bot', type, text: textValue, caption: textValue, mediaUrl,
+        createdAt: admin.firestore.Timestamp.now()
+      };
+      const messageRef = await chatRef.collection('messages').add(message);
+      await db.collection('internalBots').doc(botId).update({
+        messageCount: admin.firestore.FieldValue.increment(1),
+        lastActiveAt: admin.firestore.FieldValue.serverTimestamp()
+      });
+      return apiReply(res, 200, { ok: true, result: {
+        message_id: messageRef.id, chat: { id: chatId }, text: textValue,
+        photo: mediaUrl || undefined
+      }});
+    }
+
+    if (method === 'getBotStats') {
+      return apiReply(res, 200, { ok: true, result: {
+        message_count: Number(bot.messageCount || 0),
+        start_count: Number(bot.startCount || 0),
+        is_active: Boolean(bot.isActive),
+        created_at: bot.createdAt?.toMillis?.() || null,
+        last_active_at: bot.lastActiveAt?.toMillis?.() || null
+      }});
+    }
+
+    return apiError(res, 404, 'Unknown method. Supported: getMe, getUpdates, setWebhook, deleteWebhook, getWebhookInfo, sendMessage, sendPhoto, setMyCommands, getMyCommands, getBotStats.');
+  } catch (error) {
+    const status = error instanceof HttpsError
+      ? ({ unauthenticated: 401, 'permission-denied': 403, 'not-found': 404, 'invalid-argument': 400, 'failed-precondition': 409 }[error.code] || 500)
+      : 500;
+    console.error('internalBotApi error', error);
+    return apiError(res, status, error.message || 'Internal server error.');
+  }
 });
