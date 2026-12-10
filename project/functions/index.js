@@ -374,8 +374,8 @@ exports.sendInternalBotMessage = onCall({ region: 'us-central1' }, async (reques
   const { uid } = await canUseInternalBot(request, bot);
   const chatId = uid + '_' + ref.id;
   const messagesRef = db.collection('internalBotChats').doc(chatId).collection('messages');
-  const now = admin.firestore.FieldValue.serverTimestamp();
-  await messagesRef.add({ sender: 'user', text, createdAt: now });
+  const baseTime = Date.now();
+  await messagesRef.add({ sender: 'user', text, createdAt: admin.firestore.Timestamp.fromMillis(baseTime) });
 
   const trimmed = text.trim();
   const lower = trimmed.toLowerCase();
@@ -393,7 +393,7 @@ exports.sendInternalBotMessage = onCall({ region: 'us-central1' }, async (reques
     const match = (bot.autoReplies || []).find(item => lower.includes(item.keyword));
     if (match) reply = match.response;
   }
-  await messagesRef.add({ sender: 'bot', text: reply, createdAt: now });
+  await messagesRef.add({ sender: 'bot', text: reply, createdAt: admin.firestore.Timestamp.fromMillis(baseTime + 1) });
   await ref.update({
     messageCount: admin.firestore.FieldValue.increment(1),
     startCount: lower === '/start' ? admin.firestore.FieldValue.increment(1) : admin.firestore.FieldValue.increment(0),
