@@ -75,9 +75,13 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
       autoRepliesText: (selectedBot.autoReplies || []).map(item => `${item.keyword}|${item.response}`).join('\n')
     });
     setEditing(false);
-    call('getInternalBotHistory')({ botId: selectedBot.id })
-      .then(result => setMessages(result.data?.messages || []))
-      .catch(() => setMessages([]));
+    let active = true;
+    const loadHistory = () => call('getInternalBotHistory')({ botId: selectedBot.id })
+      .then(result => { if (active) setMessages(result.data?.messages || []); })
+      .catch(() => {});
+    loadHistory();
+    const timer = window.setInterval(loadHistory, 2500);
+    return () => { active = false; window.clearInterval(timer); };
   }, [selectedId, selectedBot]);
 
   const createBot = async (event) => {
@@ -171,6 +175,8 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
   };
 
   const update = (key, value) => setForm(old => ({ ...old, [key]: value }));
+  const apiBase = `https://us-central1-${import.meta.env.VITE_FIREBASE_PROJECT_ID}.cloudfunctions.net/internalBotApi/v1`;
+  const apiToken = tokenNotice.split(': ').slice(1).join(': ');
 
   return (
     <div className="min-h-screen bg-slate-50 max-w-3xl mx-auto">
@@ -234,7 +240,18 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
                 <button disabled={loading} onClick={deleteBot} className="min-h-10 px-3 rounded-xl bg-red-50 text-red-700 text-sm font-bold flex items-center gap-1"><Trash2 size={16}/>Delete</button>
               </div>
             )}
-            {tokenNotice && <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 break-all"><p className="font-bold mb-1">Keep this token private. It is shown only once.</p>{tokenNotice}<button onClick={()=>navigator.clipboard?.writeText(tokenNotice.split(': ').slice(1).join(': '))} className="ml-2 inline-flex items-center gap-1 underline"><Copy size={13}/>Copy</button></div>}
+            {tokenNotice && <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 space-y-2">
+              <p className="font-bold">Keep this token private. It is shown only once.</p>
+              <p className="break-all font-mono">{apiToken}</p>
+              <button onClick={()=>navigator.clipboard?.writeText(apiToken)} className="inline-flex items-center gap-1 underline"><Copy size={13}/>Copy token</button>
+              <div className="border-t border-amber-200 pt-2 space-y-1">
+                <p className="font-bold">External Bot API</p>
+                <p className="break-all font-mono">{apiBase}</p>
+                <p>Use HTTPS POST + JSON and header: <code>Authorization: Bearer YOUR_BOT_TOKEN</code></p>
+                <p>Methods: <code>getMe</code>, <code>getUpdates</code>, <code>sendMessage</code>, <code>sendPhoto</code>, <code>sendDocument</code>, <code>setWebhook</code>, <code>deleteWebhook</code>.</p>
+                <p className="text-amber-800">Polling and webhook modes are supported. Never put this token in browser-side public code.</p>
+              </div>
+            </div>}
           </section>
         )}
 
@@ -244,7 +261,11 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
             <div className="h-64 overflow-y-auto rounded-xl bg-slate-50 border p-3 space-y-2">
               {messages.map((message,index) => (
                 <div key={message.id || index} className={`flex ${message.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap break-words ${message.sender === 'user' ? 'bg-blue-600 text-white' : 'bg-white border text-slate-800'}`}>{message.text}</div>
+                  <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap break-words ${message.sender === 'user' ? 'bg-blue-600 text-white' : 'bg-white border text-slate-800'}`}>
+                    {message.type === 'image' && message.mediaUrl && <img src={message.mediaUrl} alt={message.caption || 'Bot image'} className="max-h-56 rounded-lg mb-1" loading="lazy"/>}
+                    {message.type === 'document' && message.mediaUrl && <a href={message.mediaUrl} target="_blank" rel="noreferrer" className="underline font-semibold">Open document</a>}
+                    {message.text && <div>{message.text}</div>}
+                  </div>
                 </div>
               ))}
               {messages.length === 0 && <p className="text-center text-xs text-slate-400 py-8">/start bhejkar bot test karein.</p>}
