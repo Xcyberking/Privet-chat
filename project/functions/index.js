@@ -419,26 +419,29 @@ exports.sendInternalBotMessage = onCall({ region: 'us-central1' }, async (reques
   const messagesRef = chatRef.collection('messages');
   const baseTime = Date.now();
   const userMessageRef = await messagesRef.add({ sender: 'user', text, type: 'text', createdAt: admin.firestore.Timestamp.fromMillis(baseTime) });
-  const updateId = Date.now() * 1000 + Math.floor(Math.random() * 1000);
-  const update = {
-    update_id: updateId,
-    message: {
-      message_id: userMessageRef.id,
-      date: Math.floor(baseTime / 1000),
-      chat: { id: chatId, type: 'private' },
-      from: { id: chatId, is_bot: false },
-      text
-    }
-  };
-  await db.collection('internalBots').doc(ref.id).collection('updates').doc(String(updateId)).set({
-    updateId, payload: update, createdAt: admin.firestore.FieldValue.serverTimestamp()
-  });
+  let update = null;
+  if (bot.externalApiEnabled || bot.webhookUrl) {
+    const updateId = Date.now() * 1000 + Math.floor(Math.random() * 1000);
+    update = {
+      update_id: updateId,
+      message: {
+        message_id: userMessageRef.id,
+        date: Math.floor(baseTime / 1000),
+        chat: { id: chatId, type: 'private' },
+        from: { id: chatId, is_bot: false },
+        text
+      }
+    };
+    await db.collection('internalBots').doc(ref.id).collection('updates').doc(String(updateId)).set({
+      updateId, payload: update, createdAt: admin.firestore.FieldValue.serverTimestamp()
+    });
+  }
 
   const trimmed = text.trim();
   const lower = trimmed.toLowerCase();
   let reply = bot.fallbackMessage || 'Message mil gaya.';
   if (bot.externalApiEnabled || bot.webhookUrl) {
-    if (bot.webhookUrl) await sendWebhookUpdate(bot, ref.id, bot.tokenHash, update);
+    if (bot.webhookUrl && update) await sendWebhookUpdate(bot, ref.id, bot.tokenHash, update);
     reply = '';
   } else if (lower === '/start') {
     reply = bot.welcomeMessage || 'Namaste! Main aapka Privet-chat bot hoon.';
