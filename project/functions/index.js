@@ -16,7 +16,22 @@ function requireAdmin(request) {
   }
 }
 
+async function removeUserBotChats(uid) {
+  const chats = await db.collection('internalBotChats').where('userId', '==', uid).get();
+  for (const chat of chats.docs) await db.recursiveDelete(chat.ref);
+}
+
+async function removeUserOwnedBots(uid) {
+  const bots = await db.collection('internalBots').where('ownerUid', '==', uid).get();
+  for (const bot of bots.docs) {
+    const chats = await db.collection('internalBotChats').where('botId', '==', bot.id).get();
+    for (const chat of chats.docs) await db.recursiveDelete(chat.ref);
+    await bot.ref.delete();
+  }
+}
+
 async function removeUserChatData(uid) {
+  await removeUserBotChats(uid);
   const chatSnap = await db.collection('chats').where('participants', 'array-contains', uid).get();
   for (const chat of chatSnap.docs) {
     await db.recursiveDelete(chat.ref);
@@ -84,6 +99,7 @@ exports.manageChatUser = onCall({ region: 'us-central1' }, async (request) => {
     // Remove Firestore data first; this also cleans up stale profile-only users
     // whose Auth record was already removed manually.
     await removeUserChatData(uid);
+    await removeUserOwnedBots(uid);
     await db.collection('users').doc(uid).delete();
 
     if (authUserExists) {
@@ -150,6 +166,7 @@ exports.deleteMyChatAccount = onCall({ region: 'us-central1' }, async (request) 
   if (!request.auth) throw new HttpsError('unauthenticated', 'Login required.');
   const uid = request.auth.uid;
   await removeUserChatData(uid);
+  await removeUserOwnedBots(uid);
   await db.collection('users').doc(uid).delete();
   await admin.auth().deleteUser(uid);
   return { success: true };
@@ -319,6 +336,8 @@ exports.setInternalBotStatus = onCall({ region: 'us-central1' }, async (request)
 exports.deleteInternalBot = onCall({ region: 'us-central1' }, async (request) => {
   const { ref, data: bot } = await getInternalBotOrThrow(request.data?.botId);
   await assertCanManageBot(request, bot);
+  const chats = await db.collection('internalBotChats').where('botId', '==', ref.id).get();
+  for (const chat of chats.docs) await db.recursiveDelete(chat.ref);
   await ref.delete();
   return { success: true };
 });
@@ -373,7 +392,9 @@ exports.sendInternalBotMessage = onCall({ region: 'us-central1' }, async (reques
   const { ref, data: bot } = await getInternalBotOrThrow(request.data?.botId);
   const { uid } = await canUseInternalBot(request, bot);
   const chatId = uid + '_' + ref.id;
-  const messagesRef = db.collection('internalBotChats').doc(chatId).collection('messages');
+  const chatRef = db.collection('internalBotChats').doc(chatId);
+  await chatRef.set({ botId: ref.id, userId: uid, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  const messagesRef = chatRef.collection('messages');
   const baseTime = Date.now();
   await messagesRef.add({ sender: 'user', text, createdAt: admin.firestore.Timestamp.fromMillis(baseTime) });
 
