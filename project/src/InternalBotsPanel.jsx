@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Bot, Copy, Plus, RefreshCw, Send, ShieldCheck, SquarePen, Trash2, Power, MessageSquare } from 'lucide-react';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 
@@ -26,6 +26,10 @@ export default function InternalBotsPanel({ setCurrentView, showToast, isAdmin }
   const [sending, setSending] = useState(false);
   const [editing, setEditing] = useState(false);
   const [tokenNotice, setTokenNotice] = useState('');
+  const [historyError, setHistoryError] = useState('');
+  const showToastRef = useRef(showToast);
+
+  useEffect(() => { showToastRef.current = showToast; }, [showToast]);
 
   const selectedBot = useMemo(() => bots.find(bot => bot.id === selectedId) || null, [bots, selectedId]);
   const canManageSelected = Boolean(selectedBot && (selectedBot.canManage || isAdmin));
@@ -55,10 +59,10 @@ export default function InternalBotsPanel({ setCurrentView, showToast, isAdmin }
         setBots(list);
         setSelectedId(list[0]?.id || '');
       })
-      .catch(error => { if (active) showToast(error?.message || 'Bots load nahi ho sake. Cloud Functions deploy karein.', 'error'); })
+      .catch(error => { if (active) showToastRef.current?.(error?.message || 'Bots load nahi ho sake. Cloud Functions deploy karein.', 'error'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [showToast]);
+  }, []);
 
   useEffect(() => {
     if (!selectedId || !selectedBot) {
@@ -76,9 +80,10 @@ export default function InternalBotsPanel({ setCurrentView, showToast, isAdmin }
     });
     setEditing(false);
     let active = true;
+    setHistoryError('');
     const loadHistory = () => call('getInternalBotHistory')({ botId: selectedBot.id })
-      .then(result => { if (active) setMessages(result.data?.messages || []); })
-      .catch(() => {});
+      .then(result => { if (active) { setMessages(result.data?.messages || []); setHistoryError(''); } })
+      .catch(error => { if (active) setHistoryError(error?.message || 'Bot messages load nahi ho rahe. Functions deployment aur Firestore check karein.'); });
     loadHistory();
     const timer = window.setInterval(loadHistory, 2500);
     return () => { active = false; window.clearInterval(timer); };
@@ -258,6 +263,7 @@ export default function InternalBotsPanel({ setCurrentView, showToast, isAdmin }
         {selectedBot && !editing && (
           <section className="bg-white rounded-2xl p-4 shadow-sm">
             <h2 className="font-bold text-slate-900 flex items-center gap-2 mb-3"><MessageSquare size={18}/>Test this bot inside Privet-chat</h2>
+            {historyError && <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">{historyError}</p>}
             <div className="h-64 overflow-y-auto rounded-xl bg-slate-50 border p-3 space-y-2">
               {messages.map((message,index) => (
                 <div key={message.id || index} className={`flex ${message.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
