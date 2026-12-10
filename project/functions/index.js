@@ -543,19 +543,23 @@ async function sendWebhookUpdate(bot, botId, tokenHash, update) {
     const timeout = setTimeout(() => controller.abort(), 8000);
     const body = JSON.stringify(update);
     const signature = crypto.createHmac('sha256', tokenHash).update(body).digest('hex');
-    const response = await fetch(bot.webhookUrl, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'X-Privet-Bot-Id': botId,
-        'X-Privet-Signature': 'sha256=' + signature,
-        ...(bot.webhookSecret ? { 'X-Privet-Secret-Token': bot.webhookSecret } : {})
-      },
-      body,
-      redirect: 'manual',
-      signal: controller.signal
-    });
-    clearTimeout(timeout);
+    let response;
+    try {
+      response = await fetch(bot.webhookUrl, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'X-Privet-Bot-Id': botId,
+          'X-Privet-Signature': 'sha256=' + signature,
+          ...(bot.webhookSecret ? { 'X-Privet-Secret-Token': bot.webhookSecret } : {})
+        },
+        body,
+        redirect: 'manual',
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
     if (response.ok) {
       await db.collection('internalBots').doc(botId).collection('updates').doc(String(update.update_id)).delete().catch(() => {});
     }
