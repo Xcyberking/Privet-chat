@@ -58,7 +58,7 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
       .catch(error => { if (active) showToast(error?.message || 'Bots load nahi ho sake. Cloud Functions deploy karein.', 'error'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     if (!selectedId || !selectedBot) {
