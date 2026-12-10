@@ -1,0 +1,43 @@
+name: Privet-chat checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "project/**"
+      - ".github/workflows/privet-chat-checks.yml"
+  pull_request:
+    paths:
+      - "project/**"
+      - ".github/workflows/privet-chat-checks.yml"
+
+jobs:
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: project
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: project/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  functions-syntax:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: project/functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: project/functions/package-lock.json
+      - run: npm install
+      - run: node --check index.js
