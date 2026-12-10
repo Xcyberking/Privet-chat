@@ -99,3 +99,173 @@ firebase deploy --only functions
 ```
 
 The frontend deploy is handled by the existing Vercel project. Bot operations will show a Functions deployment error until the updated Cloud Functions are deployed.
+
+## 8. External Bot API (Python / JavaScript / PHP / any HTTP client)
+
+Every internal bot has its own private API token. Any program that can make HTTPS POST requests can receive messages and reply: Python, Node.js, PHP, Java, Go, Ruby, or another language. The external worker can be hosted on any public hosting provider. The bot itself and its user conversations remain inside Privet-chat.
+
+This is Privet-chat's own API; it is not the Telegram Bot API and Telegram tokens or Telegram SDKs are not interchangeable.
+
+### API base URL
+
+```text
+https://us-central1-<FIREBASE_PROJECT_ID>.cloudfunctions.net/internalBotApi/v1
+```
+
+Every method is an HTTPS POST endpoint. Send JSON in the request body and the bot token in this header:
+
+```text
+Authorization: Bearer <YOUR_PRIVET_CHAT_BOT_TOKEN>
+Content-Type: application/json
+```
+
+### Supported methods
+
+- `getMe` — validate token and activate external-worker mode.
+- `getUpdates` — polling mode; read queued user messages. Pass `offset` as the last processed `update_id + 1`.
+- `setWebhook` — switch to webhook mode using a public HTTPS endpoint. Optional `secret_token` is sent in `X-Privet-Secret-Token`.
+- `deleteWebhook` — disable webhook and return to polling.
+- `getWebhookInfo` — inspect webhook delivery status.
+- `sendMessage` — send a text reply to a `chat_id` received in an update.
+- `sendPhoto` — send an image from a public HTTPS URL.
+- `sendDocument` — send a document from a public HTTPS URL.
+- `setMyCommands` / `getMyCommands` — save and read bot command descriptions.
+- `getBotStats` — read basic message/start statistics.
+
+A polling update has this shape:
+
+```json
+{
+  "update_id": 1780000000000000,
+  "message": {
+    "message_id": "message-document-id",
+    "date": 1780000000,
+    "chat": { "id": "opaque-chat-id", "type": "private" },
+    "from": { "id": "opaque-chat-id", "is_bot": false },
+    "text": "Hello bot"
+  }
+}
+```
+
+### Python polling example
+
+```python
+import time
+import requests
+
+API = "https://us-central1-<FIREBASE_PROJECT_ID>.cloudfunctions.net/internalBotApi/v1"
+TOKEN = "<YOUR_PRIVET_CHAT_BOT_TOKEN>"
+HEADERS = {"Authorization": f"Bearer {TOKEN}"}
+offset = 0
+
+while True:
+    response = requests.post(
+        f"{API}/getUpdates",
+        headers=HEADERS,
+        json={"offset": offset, "limit": 50},
+        timeout=25,
+    )
+    response.raise_for_status()
+    for update in response.json()["result"]:
+        message = update["message"]
+        chat_id = message["chat"]["id"]
+        text = message.get("text", "")
+        requests.post(
+            f"{API}/sendMessage",
+            headers=HEADERS,
+            json={"chat_id": chat_id, "text": f"You said: {text}"},
+            timeout=15,
+        ).raise_for_status()
+        offset = update["update_id"] + 1
+    time.sleep(2)
+```
+
+### JavaScript / Node.js example
+
+```js
+const API = "https://us-central1-<FIREBASE_PROJECT_ID>.cloudfunctions.net/internalBotApi/v1";
+const TOKEN = process.env.PRIVET_BOT_TOKEN;
+
+async function api(method, body = {}) {
+  const response = await fetch(`${API}/${method}`, {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${TOKEN}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(body)
+  });
+  const data = await response.json();
+  if (!response.ok || !data.ok) throw new Error(data.description || response.statusText);
+  return data.result;
+}
+
+async function run() {
+  let offset = 0;
+  while (true) {
+    const updates = await api("getUpdates", { offset, limit: 50 });
+    for (const update of updates) {
+      const message = update.message;
+      await api("sendMessage", {
+        chat_id: message.chat.id,
+        text: `You said: ${message.text || ""}`
+      });
+      offset = update.update_id + 1;
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+}
+run().catch(console.error);
+```
+
+### PHP cURL example
+
+```php
+<?php
+$api = "https://us-central1-<FIREBASE_PROJECT_ID>.cloudfunctions.net/internalBotApi/v1";
+$token = getenv("PRIVET_BOT_TOKEN");
+
+function botApi($api, $token, $method, $payload = []) {
+    $ch = curl_init("$api/$method");
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER => [
+            "Authorization: Bearer $token",
+            "Content-Type: application/json"
+        ],
+        CURLOPT_POSTFIELDS => json_encode($payload),
+        CURLOPT_TIMEOUT => 20
+    ]);
+    $raw = curl_exec($ch);
+    if ($raw === false) throw new RuntimeException(curl_error($ch));
+    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    $data = json_decode($raw, true);
+    if ($status >= 400 || empty($data["ok"])) {
+        throw new RuntimeException($data["description"] ?? "Bot API request failed");
+    }
+    return $data["result"];
+}
+
+$updates = botApi($api, $token, "getUpdates", ["offset" => 0, "limit" => 50]);
+foreach ($updates as $update) {
+    $message = $update["message"];
+    botApi($api, $token, "sendMessage", [
+        "chat_id" => $message["chat"]["id"],
+        "text" => "You said: " . ($message["text"] ?? "")
+    ]);
+}
+?>
+```
+
+### Security and operation notes
+
+- Keep bot tokens in server-side environment variables or secret managers. Never put them in browser JavaScript, GitHub commits, or public repositories.
+- Tokens are stored as SHA-256 hashes and can be regenerated from the bot manager; regeneration invalidates the old token.
+- API access is limited to 120 requests per bot per minute.
+- Webhooks require public HTTPS and are blocked if the hostname resolves to a private/local IP. Webhook redirects are not followed.
+- Webhook requests include `X-Privet-Bot-Id`, `X-Privet-Signature` and optional `X-Privet-Secret-Token` headers.
+- The signature is HMAC-SHA256 of the raw JSON body, keyed by SHA-256 of the bot token. Verify it on your webhook server.
+- The bot's first `getMe` or `getUpdates` request activates external-worker mode. After that, the in-app chat queues incoming messages for the external bot instead of generating the built-in fallback reply.
+- Polling and webhook modes cannot be active simultaneously. Use `deleteWebhook` before switching back to polling.
