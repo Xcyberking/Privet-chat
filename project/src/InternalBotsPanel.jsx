@@ -28,7 +28,7 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
   const [tokenNotice, setTokenNotice] = useState('');
 
   const selectedBot = useMemo(() => bots.find(bot => bot.id === selectedId) || null, [bots, selectedId]);
-  const canManageSelected = Boolean(selectedBot && (selectedBot.ownerUid === currentUser?.uid || isAdmin));
+  const canManageSelected = Boolean(selectedBot && (selectedBot.canManage || isAdmin));
 
   const refreshBots = async (keepSelection = true) => {
     setLoading(true);
@@ -233,7 +233,7 @@ export default function InternalBotsPanel({ currentUser, setCurrentView, showToa
               <label className="block text-sm font-semibold text-slate-700">Auto replies <span className="font-normal text-slate-400">(keyword|reply)</span><textarea rows={3} value={form.autoRepliesText} onChange={e=>update('autoRepliesText',e.target.value)} disabled={selectedBot && !editing} className="mt-1 w-full p-3 rounded-xl border font-mono text-sm" placeholder="hello|Hello!"/></label>
               {(!selectedBot || editing) && <button disabled={loading} type="submit" className="w-full min-h-11 rounded-xl bg-blue-600 text-white font-bold disabled:opacity-50">{loading ? 'Saving…' : selectedBot ? 'Save changes' : 'Create bot'}</button>}
             </form>
-            {selectedBot && !editing && (
+            {selectedBot && !editing && canManageSelected && (
               <div className="flex flex-wrap gap-2 pt-1">
                 <button disabled={loading} onClick={toggleBot} className="min-h-10 px-3 rounded-xl bg-emerald-50 text-emerald-700 text-sm font-bold flex items-center gap-1"><Power size={16}/>{selectedBot.isActive ? 'Stop bot' : 'Start bot'}</button>
                 <button disabled={loading} onClick={regenerateToken} className="min-h-10 px-3 rounded-xl bg-blue-50 text-blue-700 text-sm font-bold">Regenerate token</button>
