@@ -517,6 +517,16 @@ async function authenticateBotApi(req) {
   const doc = snapshot.docs[0];
   const bot = doc.data();
   if (!bot.isActive) throw new HttpsError('failed-precondition', 'This bot is stopped.');
+  const rateRef = db.collection('internalBotApiLimits').doc(doc.id);
+  await db.runTransaction(async transaction => {
+    const rateSnap = await transaction.get(rateRef);
+    const now = Date.now();
+    const current = rateSnap.exists ? rateSnap.data() : {};
+    const windowStart = Number(current.windowStart || 0);
+    const count = windowStart > now - 60000 ? Number(current.count || 0) + 1 : 1;
+    if (count > 120) throw new HttpsError('resource-exhausted', 'Rate limit reached. Maximum 120 API requests per minute.');
+    transaction.set(rateRef, { windowStart: windowStart > now - 60000 ? windowStart : now, count });
+  });
   return { botId: doc.id, bot, tokenHash };
 }
 
@@ -536,9 +546,13 @@ async function sendWebhookUpdate(bot, botId, tokenHash, update) {
         ...(bot.webhookSecret ? { 'X-Privet-Secret-Token': bot.webhookSecret } : {})
       },
       body,
+      redirect: 'manual',
       signal: controller.signal
     });
     clearTimeout(timeout);
+    if (response.ok) {
+      await db.collection('internalBots').doc(botId).collection('updates').doc(String(update.update_id)).delete().catch(() => {});
+    }
     await db.collection('internalBots').doc(botId).update({
       webhookLastStatus: response.status,
       webhookLastAt: admin.firestore.FieldValue.serverTimestamp(),
