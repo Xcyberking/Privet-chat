@@ -239,9 +239,10 @@ async function assertCanManageBot(request, bot) {
   return { uid, isAdminUser };
 }
 
-function safeBot(botId, bot) {
+function safeBot(botId, bot, canManage = false) {
   return {
     id: botId,
+    canManage,
     name: bot.name,
     username: bot.username,
     description: bot.description || '',
@@ -249,7 +250,6 @@ function safeBot(botId, bot) {
     fallbackMessage: bot.fallbackMessage || '',
     commands: bot.commands || [],
     autoReplies: bot.autoReplies || [],
-    ownerUid: bot.ownerUid,
     ownerName: bot.ownerName || '',
     isActive: Boolean(bot.isActive),
     isPublic: Boolean(bot.isPublic),
@@ -309,7 +309,7 @@ exports.listInternalBots = onCall({ region: 'us-central1' }, async (request) => 
       const bot = doc.data();
       return isAdminUser || bot.ownerUid === uid || (bot.isPublic === true && bot.isActive === true);
     })
-    .map(doc => safeBot(doc.id, doc.data()))
+    .map(doc => safeBot(doc.id, doc.data(), isAdminUser || doc.data().ownerUid === uid))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   return { bots, isAdmin: isAdminUser };
 });
@@ -694,7 +694,7 @@ exports.internalBotApi = onRequest({
     return apiError(res, 404, 'Unknown method. Supported: getMe, getUpdates, setWebhook, deleteWebhook, getWebhookInfo, sendMessage, sendPhoto, sendDocument, setMyCommands, getMyCommands, getBotStats.');
   } catch (error) {
     const status = error instanceof HttpsError
-      ? ({ unauthenticated: 401, 'permission-denied': 403, 'not-found': 404, 'invalid-argument': 400, 'failed-precondition': 409 }[error.code] || 500)
+      ? ({ unauthenticated: 401, 'permission-denied': 403, 'not-found': 404, 'invalid-argument': 400, 'failed-precondition': 409, 'resource-exhausted': 429 }[error.code] || 500)
       : 500;
     console.error('internalBotApi error', error);
     return apiError(res, status, error.message || 'Internal server error.');
