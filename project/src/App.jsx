@@ -11,11 +11,12 @@ import {
 import { 
   MessageCircle, Users, UserPlus, Settings, User, Image as ImageIcon, 
   Send, ArrowLeft, Check, CheckCheck, Clock, LogOut, Trash2, Edit2, Camera,
-  MoreVertical, X, Trash, Edit3, Ban, Smile, Paperclip
+  MoreVertical, X, Trash, Edit3, Ban, Smile, Paperclip, Bot
 } from 'lucide-react';
 
 import { auth, db, firebaseReady } from './firebase';
 import AdminPanel from './AdminPanel';
+import InternalBotsPanel from './InternalBotsPanel';
 
 // --- UTILITY FUNCTIONS ---
 const processImage = (file) => {
@@ -505,6 +506,7 @@ const HomeScreen = ({ currentUser, userData, db, setCurrentView, chats, allUsers
         <h1 className="text-xl font-bold tracking-wide">As Like</h1>
         <div className="flex gap-4 items-center">
           {isAdmin && <button onClick={() => setCurrentView('admin')} aria-label="Admin panel" title="Admin panel"><Users size={22} /></button>}
+          <button onClick={() => setCurrentView('bots')} aria-label="Bots" title="Bots"><Bot size={22} /></button>
           <button onClick={() => setCurrentView('settings')} aria-label="Settings"><Settings size={22} /></button>
           <ThemeSwitcher />
           <button onClick={() => setCurrentView('editProfile')} className="w-9 h-9 rounded-full overflow-hidden border-2 border-white shadow-sm shrink-0">
@@ -1471,6 +1473,7 @@ export default function App() {
       )}
       
       {currentView === 'admin' && isAdmin && <AdminPanel currentUser={currentUser} users={[...(userData ? [{id: currentUser.uid, ...userData}] : []), ...allUsers]} setCurrentView={setCurrentView} showToast={showToast} />}
+      {currentView === 'bots' && currentUser && <InternalBotsPanel currentUser={currentUser} setCurrentView={setCurrentView} showToast={showToast} isAdmin={isAdmin} />}
       {currentView === 'settings' && (
         <SettingsScreen 
           auth={auth} db={db} currentUser={currentUser} 
