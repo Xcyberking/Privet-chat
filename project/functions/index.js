@@ -597,7 +597,8 @@ exports.internalBotApi = onRequest({
       if (bot.webhookUrl) return apiError(res, 409, 'Delete the webhook before using polling.');
       await db.collection('internalBots').doc(botId).update({ externalApiEnabled: true });
       const offset = Number(body.offset || 0);
-      const limit = Math.min(100, Math.max(1, Number(body.limit || 50)));
+      const requestedLimit = Number(body.limit || 50);
+      const limit = Number.isFinite(requestedLimit) ? Math.min(100, Math.max(1, Math.floor(requestedLimit))) : 50;
       if (Number.isFinite(offset) && offset > 0) {
         const old = await db.collection('internalBots').doc(botId).collection('updates')
           .where('updateId', '<', offset).limit(400).get();
