@@ -18,7 +18,15 @@ function requireAdmin(request) {
 
 async function removeUserBotChats(uid) {
   const chats = await db.collection('internalBotChats').where('userId', '==', uid).get();
-  for (const chat of chats.docs) await db.recursiveDelete(chat.ref);
+  for (const chat of chats.docs) {
+    const botId = chat.data().botId;
+    if (botId) {
+      const updates = await db.collection('internalBots').doc(botId).collection('updates')
+        .where('payload.message.chat.id', '==', chat.id).get();
+      for (const update of updates.docs) await update.ref.delete();
+    }
+    await db.recursiveDelete(chat.ref);
+  }
 }
 
 async function removeUserOwnedBots(uid) {
@@ -26,7 +34,7 @@ async function removeUserOwnedBots(uid) {
   for (const bot of bots.docs) {
     const chats = await db.collection('internalBotChats').where('botId', '==', bot.id).get();
     for (const chat of chats.docs) await db.recursiveDelete(chat.ref);
-    await bot.ref.delete();
+    await db.recursiveDelete(bot.ref);
   }
 }
 
@@ -245,6 +253,8 @@ function safeBot(botId, bot) {
     ownerName: bot.ownerName || '',
     isActive: Boolean(bot.isActive),
     isPublic: Boolean(bot.isPublic),
+    externalApiEnabled: Boolean(bot.externalApiEnabled),
+    webhookEnabled: Boolean(bot.webhookUrl),
     messageCount: Number(bot.messageCount || 0),
     startCount: Number(bot.startCount || 0),
     createdAt: bot.createdAt?.toMillis?.() || null,
@@ -340,7 +350,7 @@ exports.deleteInternalBot = onCall({ region: 'us-central1' }, async (request) =>
   await assertCanManageBot(request, bot);
   const chats = await db.collection('internalBotChats').where('botId', '==', ref.id).get();
   for (const chat of chats.docs) await db.recursiveDelete(chat.ref);
-  await ref.delete();
+  await db.recursiveDelete(ref);
   return { success: true };
 });
 
@@ -556,6 +566,7 @@ exports.internalBotApi = onRequest({
     const body = req.body && typeof req.body === 'object' ? req.body : {};
 
     if (method === 'getMe') {
+      await db.collection('internalBots').doc(botId).update({ externalApiEnabled: true });
       return apiReply(res, 200, { ok: true, result: {
         id: botId, is_bot: true, username: bot.username, first_name: bot.name,
         description: bot.description || '', is_active: Boolean(bot.isActive)
